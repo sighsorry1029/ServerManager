@@ -26,6 +26,21 @@ internal static class LocalHostCharacterRuntime
 
     internal static bool IsActive => _active != null && IsCurrentWorld(_active);
 
+    internal static bool TryGetReadyHostCharacter(out CharacterSession? session, out Player? player)
+    {
+        session = null;
+        player = null;
+        HostState? state = _active;
+        if (state == null || !IsCurrentWorld(state) || Player.m_localPlayer == null) return false;
+        try
+        {
+            player = RequirePlayer(state);
+            session = state.Session;
+            return true;
+        }
+        catch (CharacterProtocolException) { return false; }
+    }
+
     internal static bool CanPersistCharacterPoison(Player player, bool restoring)
     {
         HostState? state = _active;

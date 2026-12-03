@@ -80,6 +80,7 @@ $cases = [ordered]@{
     'characterbackups' = @('"Some Name" 2', 'character backups "Some Name" 2')
     'characterrestore' = @('"Some Name" 0123456789abcdef0123456789abcdef', 'character restore "Some Name" 0123456789abcdef0123456789abcdef')
     'giveitem' = @('"Some Name" Wood 10 1 Mixed-Preset_01', 'item give "Some Name" Wood 10 1 Mixed-Preset_01')
+    'graverecall' = @('NaMe "Some Name"', 'graverecall name "Some Name"')
     'teleport' = @('"Some Name" TO "Other Player"', 'teleport "Some Name" to "Other Player"')
     'skillget' = @('"Some Name" Run', 'skill get "Some Name" Run')
     'skillset' = @('"Some Name" Run 99', 'skill set "Some Name" Run 99')
@@ -97,7 +98,7 @@ $flatNames = [string[]]$commands.GetProperty('FlatCommandNames', $flags).GetValu
 $syntax = $commands.GetMethod('GetCommandSyntax', $flags)
 $playerFirst = $commands.GetMethod('HasPlayerFirstArgument', $flags)
 $playerNames = @('players', 'characterinfo', 'characterbackups', 'characterrestore', 'giveitem', 'teleport', 'skillget', 'skillset', 'heal', 'damage')
-Assert-True ($flatNames.Length -eq 33 -and ($flatNames -join ',') -ceq ($cases.Keys -join ',')) 'Shared registry must contain exactly the 33 feature leaves in stable order.'
+Assert-True ($flatNames.Length -eq 34 -and ($flatNames -join ',') -ceq ($cases.Keys -join ',')) 'Shared registry must contain exactly the 34 feature leaves in stable order.'
 Assert-True (@($flatNames | Where-Object { $_ -notmatch '^[a-z]+$' }).Count -eq 0) 'Every public feature name must be a single lowercase word without hyphens.'
 foreach ($line in @('cronack', 'cronack one two', 'cronack "two words"', 'cronack 한글', ('cronack ' + ('a' * 65)), 'cronstatus extra')) {
     Assert-Syntax $line $false
@@ -263,8 +264,15 @@ Assert-True ($target.Invoke($null, [object[]]@(,$tokens)) -ceq '') 'Global shout
 Assert-True ($target.Invoke($null, [object[]]@(,[string[]]@('players'))) -ceq '') 'Online listing has no audit target.'
 Assert-True ($target.Invoke($null, [object[]]@(,[string[]]@('players', 'MiXeD Name'))) -ceq 'MiXeD Name') 'Online lookup audits must preserve the optional target.'
 
+foreach ($line in @('graverecall steamid 76561198000000001', 'sm:graverecall name 1234', 'graverecall name "A \"Viking\""')) {
+    Assert-Syntax $line $true
+}
+foreach ($line in @('graverecall', 'graverecall Freya', 'graverecall steamid Freya', 'graverecall steamid 00000000000000001', 'graverecall steamid 1234', 'graverecall player Freya', 'graverecall name " "', 'graverecall name A B')) {
+    Assert-Syntax $line $false
+}
+Assert-True ($target.Invoke($null, [object[]]@(,[string[]]@('graverecall','name','1234'))) -ceq 'name 1234') 'Audit must retain both literal name and selector kind.'
 $route = $commands.GetMethod('IsRconManagedLine', $flags)
-foreach ($line in @('ban 76561198000000001', 'BAN "unterminated', 'unban invalid')) {
+foreach ($line in @('ban 76561198000000001', 'BAN "unterminated', 'unban invalid', 'GraveRecall name 1234', 'graverecall bad')) {
     Assert-True ($route.Invoke($null, @($line))) 'A managed or malformed protected verb must never fall through to raw console.'
 }
 foreach ($line in @('save', 'kick player', 'sm status', 'sm:status', 'sm:ban 76561198000000001', 'banlist', 'smoke', 'printplayers', 'event army_eikthyr', 'heal', 'help', 'status', 'giveitem player Wood 1', 'skillset player Run 1')) {
@@ -302,6 +310,13 @@ try {
     Assert-True ($work.Result.Code -eq 'unauthorized' -and -not $work.Result.Success) 'Revoked queued caller must fail closed.'
 
     [CommonCommandSmokeAuthorization]::Allowed = $true
+    foreach ($source in @('cron','untrusted')) {
+        $other = [Activator]::CreateInstance($callerType, $instanceFlags, $null,
+            [object[]]@($source, 'not-an-admin', 'Other caller', $authorize, [Threading.CancellationToken]::None), $null)
+        $grave = $execute.Invoke($null, @('graverecall name 1234', $other))
+        $tick.Invoke($null, @()) | Out-Null
+        Assert-True ($grave.Result.Code -eq 'unauthorized') 'A scheduler or unknown caller cannot recall graves.'
+    }
     $help = $execute.Invoke($null, @('SM:HELP', $caller))
     $tick.Invoke($null, @()) | Out-Null
     Assert-True ($help.Result.Success -and $help.Result.Message.Contains('sm:chat <message> (global shout)') -and

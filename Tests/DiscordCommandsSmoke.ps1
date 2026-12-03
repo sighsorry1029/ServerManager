@@ -37,7 +37,7 @@ foreach ($limit in @{ RconMinimumIntervalSeconds = 1; MaximumRconOutputCharacter
 }
 $catalogNames = @($commandsType.GetField('Catalog', $staticFlags).GetValue($null).Keys)
 $flatNames = @($commonType.GetProperty('FlatCommandNames', $staticFlags).GetValue($null, $null))
-Assert-True ($flatNames.Count -eq 33 -and $catalogNames.Count -eq 34 -and
+Assert-True ($flatNames.Count -eq 34 -and $catalogNames.Count -eq 35 -and
     $flatNames -notcontains 'importstatus' -and $catalogNames -notcontains 'importstatus') 'Shared flat feature and Discord catalog sizes drifted or importstatus remains supported.'
 Assert-True (@($catalogNames | Where-Object { $_.Contains('-') }).Count -eq 0) 'Public Discord and shared feature names must not retain hyphenated aliases.'
 Assert-True ((@($flatNames | Sort-Object) -join '|') -ceq (@($catalogNames | Where-Object { $_ -ne 'rcon' } | Sort-Object) -join '|')) 'Discord and F5 must expose exactly the same flat feature names, with RCON exclusive to Discord.'

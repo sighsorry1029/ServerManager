@@ -227,7 +227,7 @@ namespace ServerManager.Tests
             string[] flatNames = ((IEnumerable)commands.GetProperty("FlatCommandNames", methods).GetValue(null, null)).Cast<string>().ToArray();
             Type discordCommands = plugin.GetType("ServerManager.Discord.DiscordCommands", true);
             string[] slashNames = ((IDictionary)discordCommands.GetField("Catalog", methods).GetValue(null)).Keys.Cast<string>().ToArray();
-            Check(flatNames.Length == 33 && slashNames.Length == 34 && flatNames.Contains("banlist") &&
+            Check(flatNames.Length == 34 && slashNames.Length == 35 && flatNames.Contains("banlist") &&
                 flatNames.Contains("cronstatus") && flatNames.Contains("cronack") && slashNames.All(name => !name.Contains("-")) &&
                 flatNames.OrderBy(value => value).SequenceEqual(slashNames.Where(value => value != "rcon").OrderBy(value => value)),
                 "Actual Mono shares exactly one flat feature catalog between F5 and Discord, with Discord-only RCON");
@@ -646,7 +646,7 @@ namespace ServerManager.Tests
                         await Task.Delay(5).ConfigureAwait(false);
                     }
                     var ids = (Dictionary<string, string>)commandsType.GetField("_commandIds", instance).GetValue(commands);
-                    Check(ids.Count == (failedGuild.Length == 0 ? 68 : 34), "Actual Mono registers every healthy guild independently: " + failedGuild);
+                    Check(ids.Count == (failedGuild.Length == 0 ? 70 : 35), "Actual Mono registers every healthy guild independently: " + failedGuild);
                     foreach (string guild in new[] { "111", "112" })
                     {
                         Check(handler.Urls.Any(url => url.Contains("/guilds/" + guild + "/commands")), "Actual Mono attempts configured guild " + guild);

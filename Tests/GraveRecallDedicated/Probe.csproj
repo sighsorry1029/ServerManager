@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>GraveRecallDedicatedProbe</AssemblyName>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(Managed)/assembly_valheim.dll" />
+    <Reference Include="$(Managed)/assembly_utils.dll" />
+    <Reference Include="$(Managed)/assembly_guiutils.dll" />
+    <Reference Include="$(Managed)/SoftReferenceableAssets.dll" />
+    <Reference Include="$(Managed)/*platform*.dll" />
+    <Reference Include="$(Managed)/UnityEngine*.dll" />
+    <Reference Include="$(BepCore)/BepInEx.dll" />
+  </ItemGroup>
+</Project>

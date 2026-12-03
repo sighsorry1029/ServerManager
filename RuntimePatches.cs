@@ -764,12 +764,16 @@ internal static class ManagedCharacterSavePatch
     }
 }
 
-[HarmonyPatch(typeof(ZNet), "LoadWorld")]
+// Both chunked saves and new/legacy worlds reach this callback after generation.
+// LoadWorld by itself is the chunked loader and never runs on a fresh world.
+[HarmonyPatch(typeof(ZNet), "OnGenerationFinished")]
 internal static class ServerEventWorldReadyPatch
 {
-    private static void Postfix()
+    private static void Postfix(ZNet __instance, bool __runOriginal)
     {
-        ServerEventRuntime.OnWorldReady();
+        if (__runOriginal && ReferenceEquals(__instance, ZNet.instance) &&
+            __instance.IsServer() && !ZNet.m_loadError)
+            ServerEventRuntime.OnWorldReady();
     }
 }
 

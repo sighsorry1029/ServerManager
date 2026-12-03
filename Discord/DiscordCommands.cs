@@ -546,7 +546,7 @@ internal sealed class DiscordCommands : IDisposable
     {
         string line = pending.Arguments["command"];
         if (!IsSharedRconLine(line)) return ExecuteRcon(line, pending.Language);
-        // Only ban/unban use the protected common moderation handler. All other
+        // Moderation and grave recovery use the authorized common handler. All other
         // text retains its vanilla console meaning, including help/event/heal.
         if (!TryBeginRcon()) return Result.Fail("rcon_cooldown", Localized(pending.Language, "rcon_cooldown"));
         try { return await ExecuteSharedAsync(pending, line).ConfigureAwait(false); }
@@ -814,6 +814,8 @@ internal sealed class DiscordCommands : IDisposable
             { if (option.Required) return false; }
             else if (!option.Valid(value)) return false;
         }
+        if (name == "graverecall" && args["mode"] == "steamid")
+            return args["player"].Length == 17 && IsSnowflake(args["player"]);
         if (name == "teleport")
             return args.ContainsKey("to")
                 ? args.Count == 2
@@ -895,6 +897,7 @@ internal sealed class DiscordCommands : IDisposable
             new("giveitem", Player(), TokenOption("prefab", "prefab"),
                 IntegerOption("amount", "amount", 1, 1000), IntegerOption("quality", "quality", 1, 100, false),
                 new OptionSpec("data_id", "data_id", 3, false, 64, rule: "item_data"), Notify()),
+            new("graverecall", new OptionSpec("mode", "grave_mode", 3, true, 7, rule: "grave_mode"), Player()),
             new("teleport", Player(),
                 StringOption("to", "to", 128, false), Coordinate("x", false), Coordinate("y", false), Coordinate("z", false)),
             new("skillget", Player(), Skill(false)),
@@ -951,6 +954,9 @@ internal sealed class DiscordCommands : IDisposable
                 ["required"] = Required };
             if (Type == 3) { definition["min_length"] = Rule == "backup" ? 32 : 1; definition["max_length"] = MaximumLength; }
             else if (Type == 4 || Type == 10) { definition["min_value"] = Minimum; definition["max_value"] = Maximum; }
+            if (Rule == "grave_mode") definition["choices"] = new JArray(
+                new JObject { ["name"] = "steamid", ["value"] = "steamid" },
+                new JObject { ["name"] = "name", ["value"] = "name" });
             return definition;
         }
         internal bool Valid(string value)
@@ -962,6 +968,7 @@ internal sealed class DiscordCommands : IDisposable
             if (Type == 10)
                 return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) &&
                     !double.IsNaN(number) && !double.IsInfinity(number) && number >= Minimum && number <= Maximum;
+            if (Rule == "grave_mode") return value == "steamid" || value == "name";
             if (Rule == "steam") return value.Length == 17 && IsSnowflake(value);
             if (Rule == "backup") return ServerCommands.IsBackupId(value);
             if (Rule == "item_data") return ServerCommands.IsItemDataId(value);
@@ -992,6 +999,12 @@ internal sealed class DiscordCommands : IDisposable
         JArray options = (JArray?)definition["options"]?.DeepClone() ?? new JArray();
         foreach (JObject option in options.OfType<JObject>())
         {
+            if (option["choices"] is JArray choices)
+                foreach (JObject choice in choices.OfType<JObject>())
+                {
+                    choice.Remove("name_localized");
+                    if (choice["name_localizations"]?.Type == JTokenType.Null) choice.Remove("name_localizations");
+                }
             option.Remove("name_localized");
             option.Remove("description_localized");
             if (option["name_localizations"]?.Type == JTokenType.Null) option.Remove("name_localizations");

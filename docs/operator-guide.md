@@ -214,6 +214,36 @@ Use vanilla `save`, `kick`, `ban` and `unban` in the server console or through D
 
 Enter a character name containing spaces directly in Discord's `player` field, without surrounding quotes. Item grants require an online player and room for the entire grant; excess items are not dropped. `skillget` and `skillset` can also target a saved offline character. Offline edits don't queue a chat notification for next login. A timeout is not proof of failure: inspect the result before repeating a grant or restore.
 
+### Recall a player's graves
+
+An admin can bring the original tombstones in this world to a living, online player,
+including graves in unloaded areas. The destination uses the player's position and
+facing when the command starts. In F5 or the server console, use one of these forms.
+
+```text
+sm:graverecall name "Two Words"
+sm:graverecall steamid 76561198000000001
+```
+
+The name selects one online character and recalls only that profile's graves. A
+numeric name is still a name. With a Steam64 ID, the destination is the account's
+currently spawned character and the search includes all character IDs that
+ServerManager can verify for that account. Graves have no SteamID field. If a
+profile has no server record, its graves cannot be linked by account. An offline
+or ambiguous destination moves nothing.
+
+In Discord use `/graverecall mode:name player:Two Words` or
+`/rcon command:graverecall name "Two Words"`. Both require administrator
+access. An external TCP RCON listener is not part of ServerManager.
+
+Contents stay in each original grave, even if the destination player's backpack
+is full. Open the graves to retrieve items. Normal access rules still apply,
+including other mods' restrictions on a different character's grave from the
+same account. A grave in use is skipped. Check the reported counts before
+retrying, especially if a player disconnected while the command was running.
+The command leaves map death pins at the death sites. With FearNoSpear, automatic
+pin cleanup after looting a moved grave can miss the old pin or remove a nearby death pin.
+
 ### Give items with custom data
 
 Copy an item’s `CustomData` block from its player log into `Itemdata.yml` and

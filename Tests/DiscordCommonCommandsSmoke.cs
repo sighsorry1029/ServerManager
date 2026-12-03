@@ -44,6 +44,8 @@ internal static class DiscordCommonCommandsSmoke
         new("announce", "announce \"Hello all\"", "message", "Hello all"),
         new("chat", "chat \"TeLl everyone Hello\"", "message", "TeLl everyone Hello"),
         new("players", "players \"Player Name\"", "player", "Player Name"),
+        new("graverecall", "graverecall \"name\" \"Two Words\"", "mode", "name", "player", "Two Words"),
+        new("graverecall", "graverecall \"steamid\" \"76561198000000001\"", "mode", "steamid", "player", "76561198000000001"),
         new("banlist", "banlist"),
         new("adminlist", "adminlist"),
         new("adminadd", "adminadd \"76561198000000001\"", "steam-id", "76561198000000001"),
@@ -335,7 +337,7 @@ internal static class DiscordCommonCommandsSmoke
     }
     private static void AdapterArguments()
     {
-        Check(Names.Length == 34 && Names.Distinct().Count() == 34, "Exactly 34 unique flat commands");
+        Check(Names.Length == 35 && Names.Distinct().Count() == 35, "Exactly 35 unique flat commands");
         Check(Names.All(name => !name.Contains("-")), "Every public command name is hyphen-free");
         Check(new HashSet<string>(Names.Where(name => name != "rcon")).SetEquals(ServerCommands.FlatCommandNames),
             "Discord leaf names match the shared public catalog exactly");
@@ -343,6 +345,10 @@ internal static class DiscordCommonCommandsSmoke
             !DiscordCommands.ValidateArguments("cronack", A("job", new string('a', 65))) &&
             !DiscordCommands.ValidateArguments("cronack", A("job", "bad\njob")),
             "Cron acknowledgement IDs have a 64-character single-line boundary");
+        Check(DiscordCommands.ValidateArguments("graverecall", A("mode", "name", "player", "123")) &&
+            !DiscordCommands.ValidateArguments("graverecall", A("mode", "steamid", "player", "123")) &&
+            !DiscordCommands.ValidateArguments("graverecall", A("mode", "partial", "player", "Two")),
+            "Recall requires an explicit selector and preserves numeric names");
         foreach (Example example in Examples)
         {
             Check(DiscordCommands.ValidateArguments(example.Name, example.Args), "Valid typed arguments " + example.Name);
@@ -546,6 +552,12 @@ internal static class DiscordCommonCommandsSmoke
             previous["description_localized"] = "Discord response rendering";
             foreach (JObject option in ((JArray)previous["options"]!).OfType<JObject>())
             {
+                if (option["choices"] is JArray choices)
+                    foreach (JObject choice in choices.OfType<JObject>())
+                    {
+                        choice["name_localized"] = (string)choice["name"]!;
+                        choice["name_localizations"] = JValue.CreateNull();
+                    }
                 option["name_localizations"] = JValue.CreateNull();
                 option["name_localized"] = (string)option["name"]!;
                 option["description_localized"] = "Discord option rendering";
@@ -915,7 +927,7 @@ internal static class DiscordCommonCommandsSmoke
     }
     private static void RconRouting()
     {
-        foreach (string line in new[] { "ban 76561198000000001 reason", "unban 76561198000000001", "ban malformed\"" })
+        foreach (string line in new[] { "ban 76561198000000001 reason", "unban 76561198000000001", "ban malformed\"", "graverecall name \"Two Words\"", "graverecall steamid invalid" })
         {
             using var fixture = new Fixture(captureAvailable: false); int prior = DiscordRconCapture.Executions;
             Task executing = fixture.Execute(fixture.Parse("rcon", A("command", line))); var call = ServerCommands.Calls.Last();
@@ -1156,7 +1168,7 @@ namespace ServerManager.Commands
             "status", "players", "announce", "chat", "banlist",
             "adminlist", "adminadd", "adminremove", "accesslist", "accessadd", "accessremove",
             "keylist", "keyadd", "keyremove", "eventstart", "eventstop", "characterlist",
-            "characterinfo", "characterbackups", "characterrestore", "giveitem", "teleport", "skillget", "skillset",
+            "characterinfo", "characterbackups", "characterrestore", "giveitem", "graverecall", "teleport", "skillget", "skillset",
             "heal", "damage", "modsstatus", "modsreload", "discordstatus", "discordtest", "cronstatus", "cronack", "help"
         });
         internal sealed class Call
@@ -1172,7 +1184,7 @@ namespace ServerManager.Commands
         internal static bool IsRconManagedLine(string line)
         {
             string verb = line.TrimStart().Split(new[] { ' ', '\t' }, 2)[0].ToLowerInvariant();
-            return verb == "ban" || verb == "unban";
+            return verb == "ban" || verb == "unban" || verb == "graverecall";
         }
     }
 }

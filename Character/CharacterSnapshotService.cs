@@ -599,22 +599,41 @@ namespace ServerManager
                         .WithPlayerMessage("sm_character_local_mismatch");
                 if (string.Equals(owner.AccountId, identity.AccountId, StringComparison.Ordinal)) accountKeys.Add(key);
             }
+            VisitProfileOwners(Inspect);
+            if (!accountKeys.Contains(storageKey) && accountKeys.Count >= _options.MaxCharactersPerAccount &&
+                !_repository.HasCharacterCreationQuotaExemption(identity))
+                throw new CharacterStorageException("The account has reached the server character profile quota, including connecting characters.")
+                    .WithPlayerMessage("sm_character_profile_limit", _options.MaxCharactersPerAccount.ToString(CultureInfo.InvariantCulture));
+        }
+
+        // Use the same account-directory and profile-header evidence as backup admission.
+        // Never infer a Steam account from a grave's display name or ZDO network owner.
+        internal HashSet<long> GetGraveOwnerIds(CharacterIdentity target, long activePlayerId, bool wholeAccount)
+        {
+            lock (_checkpointCommitGate)
+            {
+                ThrowIfDisposed();
+                ThrowIfCheckpointDiskBusy();
+                GraveRecallProfiles profiles = new GraveRecallProfiles(target, activePlayerId, wholeAccount);
+                VisitProfileOwners((owner, key, id) => profiles.Observe(owner, id));
+                return profiles.GetVerifiedIds();
+            }
+        }
+
+        private void VisitProfileOwners(Action<CharacterIdentity, string, long> inspect)
+        {
             foreach (CharacterIdentity storedIdentity in _repository.GetAdminStoredIdentities(_storageKeyProvider, cleanupCompletedPending: false))
             {
                 string key = _storageKeyProvider.DeriveStorageKey(storedIdentity);
                 CharacterStoredSnapshot stored = _repository.Load(storedIdentity, key, cleanupCompletedPending: false) ??
                     throw new CharacterStorageException("A server character disappeared during PlayerProfile ID validation.");
-                Inspect(storedIdentity, key, _profileCodec.ValidateStoredIdentityHeader(storedIdentity, stored.Envelope.PayloadUnsafe));
+                inspect(storedIdentity, key, _profileCodec.ValidateStoredIdentityHeader(storedIdentity, stored.Envelope.PayloadUnsafe));
             }
             lock (_liveSnapshotGate)
                 foreach (KeyValuePair<string, CharacterLiveSnapshot> pair in _liveSnapshots)
-                    Inspect(pair.Value.Identity, pair.Key, pair.Value.PlayerId);
+                    inspect(pair.Value.Identity, pair.Key, pair.Value.PlayerId);
             foreach (CharacterSession active in EnumerateOpenSessions())
-                if (!active.IsClosed) Inspect(active.Identity, active.StorageKey, active.PlayerId);
-            if (!accountKeys.Contains(storageKey) && accountKeys.Count >= _options.MaxCharactersPerAccount &&
-                !_repository.HasCharacterCreationQuotaExemption(identity))
-                throw new CharacterStorageException("The account has reached the server character profile quota, including connecting characters.")
-                    .WithPlayerMessage("sm_character_profile_limit", _options.MaxCharactersPerAccount.ToString(CultureInfo.InvariantCulture));
+                if (!active.IsClosed) inspect(active.Identity, active.StorageKey, active.PlayerId);
         }
 
         private void RegisterPreparedBackupCapture(CharacterIdentity identity, string storageKey, CharacterEnvelope capture,

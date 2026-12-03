@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.10
+
+- Admins can bring graves from anywhere in the world to the spot in front of a living, online player. Use `sm:graverecall name "Character Name"` for one character or `sm:graverecall steamid <Steam64>` for all characters ServerManager can verify on that account. The original graves keep their contents. Graves in use stay in place, and the command reports how many moved.
+- Grave recall is also available through Discord with `/graverecall` or `/rcon command:graverecall name "Character Name"`. Update ServerManager on the server and clients.
+- Fixed a startup issue that could leave admin commands waiting for the world to become ready on a newly created world.
+
 ## 1.2.9
 
 - Updated world-save handling for Valheim 1.0.30. If the game rolls back a world save after an automatic backup error, ServerManager no longer commits the matching character saves or reports `server.saved`. Skipping a backup that is not due is still a successful save.

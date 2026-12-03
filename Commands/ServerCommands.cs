@@ -78,6 +78,7 @@ internal static class ServerCommands
         new("characterbackups", "character backups", "<target> [page]", true),
         new("characterrestore", "character restore", "<target> <backupId>", true),
         new("giveitem", "item give", "<target> <prefab> <amount> [quality] [dataId] [notify=true|false]", true),
+        new("graverecall", "graverecall", "<steamid|name> <player>"),
         new("teleport", "teleport", "<target> (<x> <y> <z> | to <player>)", true),
         new("skillget", "skill get", "<target> [skill]", true),
         new("skillset", "skill set", "<target> <skill> <value> [notify=true|false]", true),
@@ -130,7 +131,7 @@ internal static class ServerCommands
         if (!TryTokenize(line, out string[] args, out string error))
             return Reject(caller, "invalid", "", Failure("invalid_argument", error));
         if (!TryPrepareArguments(line, args, out args, out string action, out error))
-            return Reject(caller, action == "characterrestore" ? action : "invalid", "",
+            return Reject(caller, action == "characterrestore" || action == "graverecall" ? action : "invalid", "",
                 WithSelectedDataId(args, Failure("invalid_command", error)));
         string target = Target(args);
         if (caller.Cancellation.IsCancellationRequested)
@@ -192,6 +193,9 @@ internal static class ServerCommands
         if (!_initialized || work.Generation != _generation ||
             work.WorldEpoch != ServerEventRuntime.CommandWorldEpoch)
             return Failure("world_changed", "The server world stopped or changed.");
+        if (work.Action == "graverecall" && work.Caller.Source != "console" &&
+            work.Caller.Source != "ingame" && work.Caller.Source != "discord")
+            return Failure("unauthorized", "Grave recall requires an administrator in F5, the server console, or Discord.");
         if (!Authorized(work.Caller))
             return Failure("unauthorized", "The caller is not authorized for this command.");
         if (NeedsWorld(work.Args))
@@ -492,14 +496,14 @@ internal static class ServerCommands
         // Other verbs belong to the actual console. In particular, do not
         // replace vanilla event/heal/help syntax with our targeted variants;
         // Discord exposes mod features as their own typed slash commands.
-        return verb == "ban" || verb == "unban";
+        return verb == "ban" || verb == "unban" || verb == "graverecall";
     }
 
     private static void NormalizeVerbs(string[] a)
     {
         if (a.Length == 0) return;
         a[0] = a[0].ToLowerInvariant();
-        if (a.Length > 1 && new[] { "admin", "access", "key", "event", "mods", "character", "item", "skill", "discord" }.Contains(a[0]))
+        if (a.Length > 1 && new[] { "admin", "access", "key", "event", "mods", "character", "item", "skill", "discord", "graverecall" }.Contains(a[0]))
             a[1] = a[1].ToLowerInvariant();
         if (a[0] == "ban" && a.Length == 2 && Is(a[1], "list")) a[1] = "list";
         if (a[0] == "teleport" && a.Length > 2 && Is(a[2], "to")) a[2] = "to";
@@ -536,6 +540,8 @@ internal static class ServerCommands
                 ValidTarget(a[2]) && ValidToken(a[3]) && Integer(a[4], 1, 1000) &&
                 (a.Length == 5 || Integer(a[5], 1, 100)) &&
                 (a.Length < 7 || IsItemDataId(a[6]));
+            case "graverecall": return a.Length == 3 && (a[1] == "steamid" && IsSteam64(a[2]) && a[2][0] != '0' ||
+                a[1] == "name" && ValidTarget(a[2]));
             case "teleport": return (a.Length == 4 && ValidTarget(a[1]) && a[2] == "to" && ValidTarget(a[3])) ||
                 (a.Length == 5 && ValidTarget(a[1]) && Coordinates(a, 2));
             case "skill": return (a.Length == 3 && a[1] == "get" && ValidTarget(a[2])) ||
@@ -573,6 +579,7 @@ internal static class ServerCommands
     {
         if (new[] { "players", "ban", "unban", "teleport", "heal", "damage", "cronack" }.Contains(a[0]))
             return a.Length > 1 && !(a[0] == "ban" && a[1] == "list") ? a[1] : "";
+        if (a[0] == "graverecall") return a[1] + " " + a[2];
         if (new[] { "admin", "access", "key", "event", "character", "item", "skill" }.Contains(a[0]))
             return a.Length > 2 ? a[2] : "";
         return "";

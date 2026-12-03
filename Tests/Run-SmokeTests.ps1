@@ -308,6 +308,21 @@ $smokeTests = @(
         NeedsGamePath = $true
     },
     [pscustomobject]@{
+        Name = "Grave owners by Steam account or active character"
+        File = "GraveRecallProfilesSmoke.ps1"
+        NeedsGamePath = $true
+    },
+    [pscustomobject]@{
+        Name = "Grave recall placement and remote owner acknowledgement"
+        File = "GraveRecallOwnerSmoke.ps1"
+        NeedsGamePath = $false
+    },
+    [pscustomobject]@{
+        Name = "Grave recall administrator and online target binding"
+        File = "GraveRecallTargetSmoke.ps1"
+        NeedsGamePath = $false
+    },
+    [pscustomobject]@{
         Name = "SteamID-directory native character storage"
         File = "CharacterDirectStorageSmoke.ps1"
         NeedsGamePath = $true

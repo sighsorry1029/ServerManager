@@ -304,7 +304,7 @@ namespace ServerManager.Events
         {
             ZNet server = ZNet.instance;
             if (!_initialized || server == null || !server.IsServer() ||
-                _worldReady)
+                !_serverStarted || _shutdownStarted || _worldReady)
             {
                 return;
             }

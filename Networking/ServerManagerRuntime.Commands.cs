@@ -216,10 +216,11 @@ internal static partial class ServerManagerRuntime
                 }
                 break;
             case AdminPacketKind.PlayerAction:
-                ReceivePlayerAdminAction(packet);
+                if (packet.Arguments[0] == GraveRecallWorld.OwnerAction) ReceiveGraveOwnerAction(rpc, packet);
+                else ReceivePlayerAdminAction(packet);
                 break;
             case AdminPacketKind.PlayerResult:
-                CompletePlayerAdminAction(rpc, packet);
+                if (!GraveRecallWorld.Reply(rpc, packet)) CompletePlayerAdminAction(rpc, packet);
                 break;
             case AdminPacketKind.Shout:
                 ShowServerShout(packet.Arguments[0], packet.Arguments[1]);
@@ -288,6 +289,7 @@ internal static partial class ServerManagerRuntime
                 action.Completion.TrySetResult(ServerCommands.Failure("world_changed", "The server world changed; no action was retried."));
             AdminActions.Clear();
         }
+        GraveRecallWorld.Tick();
         ServerCommands.Tick();
         for (int index = ConsoleCommands.Count - 1; index >= 0; --index)
         {
@@ -349,6 +351,7 @@ internal static partial class ServerManagerRuntime
 
     private static void ShutdownAdminCommands()
     {
+        GraveRecallWorld.Clear();
         ServerCommands.Shutdown();
         foreach (PendingAdminAction action in AdminActions.Values)
             action.Completion.TrySetResult(ServerCommands.Failure("shutdown", "The server command session ended."));
@@ -498,6 +501,7 @@ internal static partial class ServerManagerRuntime
         Task<ServerManagerCommandResult> Done(ServerManagerCommandResult result) => Task.FromResult(result);
         if (caller.Cancellation.IsCancellationRequested || !caller.IsAuthorized() || !_initialized || _shuttingDown)
             return Done(ServerCommands.Failure("unauthorized", "Command authorization expired."));
+        if (args[0] == "graverecall") return ExecuteGraveRecall(args, caller);
         if (args[0] == "chat") return Done(ExecuteAdminShout(args, caller));
         if (args[0] == "discord") return Done(Discord.DiscordRuntime.ExecuteAdminOperation(args[1]));
         if (args[0] == "mods")
