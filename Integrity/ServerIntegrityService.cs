@@ -43,7 +43,6 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
     private FileSystemWatcher? _optionalWatcher;
     private FileSystemWatcher? _rootWatcher;
     private FileSystemWatcher? _automaticWatcher;
-    private bool? _automaticAtStart;
     private readonly string _requiredSourceRoot;
     private readonly string _optionalSourceRoot;
     private readonly object _reloadGate = new();
@@ -109,22 +108,6 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
         // admission remains closed; no empty/default allow policy is substituted.
         Reload();
         _log.LogInfo("Waiting for valid server settings and the initial mod policy; connections remain refused until both are ready.");
-    }
-
-    // Called only after the game thread accepts a complete settings candidate.
-    // Do not let a folder event or a manual reload publish a temporary manual policy.
-    internal void ApplyStartupMode(bool automatic)
-    {
-        if (!_automaticAtStart.HasValue)
-        {
-            _automaticAtStart = automatic;
-            _log.LogInfo("Mod policy autoRequireServerMods=" + automatic + ".");
-        }
-        else if (_automaticAtStart.Value != automatic)
-        {
-            _log.LogWarning("Changing autoRequireServerMods requires a server restart; the active value remains " +
-                _automaticAtStart.Value + ".");
-        }
     }
 
     private FileSystemWatcher CreatePolicySourceWatcher(string sourceRoot, bool automaticFile = false)
@@ -658,7 +641,7 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
     {
         lock (_reloadGate)
         {
-            if (_disposed || !_automaticAtStart.HasValue)
+            if (_disposed)
             {
                 return;
             }
@@ -714,7 +697,7 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
                 return;
             }
 
-            if (_automaticAtStart.Value && _policyStore.Automatic == null)
+            if (_policyStore.Automatic == null)
             {
                 try
                 {
@@ -924,7 +907,7 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
     private bool TryEnsurePolicyWatchersLocked()
     {
         bool success = true;
-        if (_automaticAtStart == true && _automaticWatcher == null)
+        if (_automaticWatcher == null)
         {
             try
             {
@@ -1052,7 +1035,7 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
     private bool IsRelevantPolicyPath(string? path)
     {
         return IsRelevantPolicyPath(path, _requiredSourceRoot, _optionalSourceRoot) ||
-               (_automaticAtStart == true && IsSamePath(path, Path.Combine(_dataRoot, AutomaticRequiredPolicy.FileName)));
+               IsSamePath(path, Path.Combine(_dataRoot, AutomaticRequiredPolicy.FileName));
     }
 
     internal static bool IsRelevantPolicyPath(

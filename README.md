@@ -26,7 +26,6 @@ Edit the generated **`ServerManager.yml`** on the server. Most edits reload whil
 
 | Decision | Default and what to change |
 | --- | --- |
-| Require installed server mods | On even if older settings omit the field. To use only manual folders for other mods, set `autoRequireServerMods: false` under `serverSettings` and restart the server or reopen the hosted world. |
 | Player slots | Under `serverSettings`, leave `maxPlayers: 10` to let the game or another mod decide. Set **11–250** to override it next time the server starts or the host reopens the world. |
 | Character slots and backups | `maxCharactersPerAccount: 3` and `backupsPerProfile: 30` under `serverSettings`. Lowering the character limit does not lock out existing characters. Verified admins and the local host bypass the creation limit. |
 | Starting gear | `startItems` replaces the **whole** starting inventory for new server characters. The default equips a midsummer crown and rag armor and adds a torch. Use exact prefab names, e.g. `Wood, 5`; use `[]` to start with nothing. No repeat grants on reconnect or import. |
@@ -35,7 +34,7 @@ Edit the generated **`ServerManager.yml`** on the server. Most edits reload whil
 
 **How mod approval works:** Ordinary players need an exact approved SHA-256 match for every required DLL, and for every optional DLL they install. Unlisted plugins and patchers are rejected. Plain managed libraries such as `YamlDotNet.dll` are skipped. Verified admins may use extra mods or mismatched optional mods; **required hashes still apply**.
 
-With automatic requirements on, use `required/` for additional client mods. Edits to the folders and `required.yml` apply to new connections. Restart after changing installed DLLs so the server picks up their new hashes. See [modpack updates and exceptions](https://github.com/sighsorry1029/ServerManager/blob/main/docs/operator-guide.md#update-or-troubleshoot-the-modpack).
+Server mods are always registered automatically. If you used `autoRequireServerMods: false`, remove that obsolete setting and review `required.yml` before players join. Edits to the folders and `required.yml` apply to new connections. Restart after changing installed DLLs. See [modpack updates and exceptions](https://github.com/sighsorry1029/ServerManager/blob/main/docs/operator-guide.md#update-or-troubleshoot-the-modpack).
 
 ## Save, restore and administer
 

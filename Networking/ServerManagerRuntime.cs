@@ -1064,7 +1064,7 @@ internal static partial class ServerManagerRuntime
         ProcessLocalHostStartupFailure();
         LocalHostCharacterRuntime.Tick();
         ProcessCompletedWorldSaveCheckpoints();
-        _integrityService?.Tick();
+        if (_currentServerSettings != null) _integrityService?.Tick();
         TickOptionalModPublication();
         CleanupSaveAdmissionHistory();
         ProcessExpiredFragmentAssemblies();

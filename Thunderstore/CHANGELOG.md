@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+- ServerManager now always registers installed server plugins and preloader patchers in `required.yml`. New `ServerManager.yml` files no longer include `autoRequireServerMods`.
+- **Upgrading from manual approval:** The old setting is ignored. If it was `false`, the server logs a warning without rewriting your file. Update the server and clients, restart, and review `required.yml` before players join.
+- Set server-only mods to `excluded` and remove their reference copies. To allow multiple builds, set the mod to `excluded` and keep all approved copies in `required/`. The `required/` and `optional/` folders still apply to excluded mods.
+
 ## 1.2.11
 
 - **Upgrade notice:** Server plugins and preloader patchers are now required by default, even if your existing `ServerManager.yml` omits the new setting. To keep folder-only approval, set `autoRequireServerMods: false` under `serverSettings` before restarting.

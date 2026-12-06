@@ -24,7 +24,8 @@ internal sealed class ServerSettings
     internal const string FileName = "ServerManager.yml";
 
     public int MaxPlayers { get; }
-    public bool AutoRequireServerMods { get; }
+    // Migration notice only. This never selects a policy mode.
+    internal bool LegacyManualPolicyRequested { get; private set; }
     public int MaxCharactersPerAccount { get; }
     public int BackupsPerProfile { get; }
     public bool LoadServerCharacterOnJoin { get; }
@@ -38,7 +39,7 @@ internal sealed class ServerSettings
     public float MaximumDamage { get; }
     public IReadOnlyDictionary<string, int> StartItems { get; }
 
-    public static ServerSettings Defaults { get; } = new(10, true, 3, 30, true, string.Empty,
+    public static ServerSettings Defaults { get; } = new(10, 3, 30, true, string.Empty,
         DetectionAction.Kick, DetectionAction.Log, 800f, 800f, 500f, 2000f, 50000f,
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
@@ -48,12 +49,11 @@ internal sealed class ServerSettings
             ["Torch"] = 1
         });
 
-    private ServerSettings(int players, bool autoRequireServerMods, int characters, int backups, bool loadServerCharacterOnJoin, string forbidden,
+    private ServerSettings(int players, int characters, int backups, bool loadServerCharacterOnJoin, string forbidden,
         DetectionAction cheatAction, DetectionAction statAction, float health,
         float stamina, float eitr, float weight, float damage, Dictionary<string, int> startItems)
     {
         MaxPlayers = players;
-        AutoRequireServerMods = autoRequireServerMods;
         MaxCharactersPerAccount = characters;
         BackupsPerProfile = backups;
         LoadServerCharacterOnJoin = loadServerCharacterOnJoin;
@@ -104,7 +104,6 @@ internal sealed class ServerSettings
             "action", "health", "stamina", "eitr", "weight", "damage");
         return new ServerSettings(
             Integer(server, "maxPlayers", Defaults.MaxPlayers, 250, 10),
-            Boolean(server, "autoRequireServerMods", Defaults.AutoRequireServerMods),
             Integer(server, "maxCharactersPerAccount", Defaults.MaxCharactersPerAccount, 128),
             Integer(server, "backupsPerProfile", Defaults.BackupsPerProfile, 50),
             Boolean(server, "loadServerCharacterOnJoin", Defaults.LoadServerCharacterOnJoin),
@@ -116,7 +115,10 @@ internal sealed class ServerSettings
             Limit(caps, "eitr", Defaults.MaximumEitr, 1000000f),
             Limit(caps, "weight", Defaults.MaximumCarryWeight, 1000000f),
             Limit(caps, "damage", Defaults.MaximumDamage, 1000000000f),
-            ReadStartItems(root));
+            ReadStartItems(root))
+        {
+            LegacyManualPolicyRequested = !Boolean(server, "autoRequireServerMods", true)
+        };
     }
 
     private static Dictionary<string, YamlNode> Section(Dictionary<string, YamlNode> parent,
@@ -293,13 +295,12 @@ internal sealed class ServerSettings
     internal const string DefaultYaml = @"# ServerManager server settings. Keep this file on the server only.
 # UTF-8 YAML. Existing files/comments are never rewritten or imported from cfg.
 # Valid edits reload automatically after two matching reads, normally 2-4 seconds.
-# maxPlayers and autoRequireServerMods changes take effect on the next server session; other settings still reload.
+# maxPlayers changes take effect on the next server session; other settings still reload.
 # An invalid edit keeps ALL last valid settings. Invalid startup waits for correction.
 # Omitted keys use these defaults. Exact keys only; duplicate/unknown keys are errors.
 # Anchors, aliases, explicit tags and multiple documents are not supported.
 serverSettings:
   maxPlayers: 10 # 10 disables this override; 11-250 sets the limit, including the listen host. Restart required.
-  autoRequireServerMods: true # Also true when omitted. Review required.yml for server-only mods. Set false for manual folders only. Restart required.
   maxCharactersPerAccount: 3 # 1-128; limits new registrations, not existing characters. Listen host and verified adminlist admins are exempt.
   backupsPerProfile: 30 # 1-50; the new count is used for future backup rotation.
   # true applies the latest server profile on connection (or the normal new-profile rules).
@@ -426,8 +427,12 @@ internal sealed class ServerSettingsReloadService : IDisposable
             // The caller must validate everything before changing any live state.
             if (!apply(_deferred)) return;
             bool initial = Current == null;
+            bool warnLegacy = _deferred.LegacyManualPolicyRequested && Current?.LegacyManualPolicyRequested != true;
             Current = _deferred;
             _deferred = null;
+            if (warnLegacy)
+                _logWarning("ServerManager.yml: autoRequireServerMods: false is ignored. Server mods are now registered automatically. " +
+                    "Remove this key and mark server-only mods or manually managed builds as excluded in required.yml. Manual folder rules still apply.");
             _logInfo(initial ? "ServerManager.yml settings loaded." : "ServerManager.yml settings reloaded.");
         }
         catch (Exception exception) when (!IsFatal(exception))

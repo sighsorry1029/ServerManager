@@ -64,12 +64,9 @@ internal static class ServerSettingsSmoke
             ServerSettings.Parse("{}").MaxPlayers == 10 &&
             ServerSettings.Parse("serverSettings: {}").MaxPlayers == 10,
             "Concurrent player override defaults to the disabled value 10 in every omitted/default path");
-        Check(ServerSettings.Defaults.AutoRequireServerMods && defaults.AutoRequireServerMods &&
-            ServerSettings.Parse("{}").AutoRequireServerMods &&
-            ServerSettings.Parse("serverSettings: {maxPlayers: 12}").AutoRequireServerMods &&
-            ServerSettings.Parse("serverSettings: {autoRequireServerMods: true}").AutoRequireServerMods &&
-            !ServerSettings.Parse("serverSettings: {autoRequireServerMods: false}").AutoRequireServerMods,
-            "Automatic requirements default on, including for existing files, unless explicitly disabled");
+        Check(!ServerSettings.Parse("{}").LegacyManualPolicyRequested &&
+            !ServerSettings.Parse("serverSettings: {autoRequireServerMods: true}").LegacyManualPolicyRequested,
+            "Missing and legacy true values need no migration warning");
         Check(ServerSettings.Parse("serverSettings: {maxPlayers: 10}").MaxPlayers == 10 &&
             ServerSettings.Parse("serverSettings: {maxPlayers: 11}").MaxPlayers == 11 &&
             ServerSettings.Parse("serverSettings: {maxPlayers: 100}").MaxPlayers == 100 &&
@@ -228,9 +225,7 @@ startItems:
             generated.Contains("11-250") && generated.Contains("including the listen host") &&
             generated.Contains("Restart required") && generated.Contains("other settings still reload"),
             "Generated YAML documents disabled default, inclusive bounds and session-scoped application");
-        Check(generated.Contains("autoRequireServerMods: true") &&
-            generated.Contains("autoRequireServerMods changes take effect on the next server session"),
-            "Generated YAML documents automatic requirements and the restart requirement");
+        Check(!generated.Contains("autoRequireServerMods"), "New files omit the retired policy switch");
         for (int index = 0; index < 100; ++index) service.Tick(root, Apply);
         Check(applies == 1 && PendingRead.GetValue(service) == null, "Ordinary frames schedule no disk reads before poll interval");
 
@@ -241,7 +236,6 @@ startItems:
         Poll(service, root, Apply);
         Check(applies == 2 && service.Current!.MaxPlayers == 32 && service.Current.MaxCharactersPerAccount == 7 && !service.Current.LoadServerCharacterOnJoin &&
             service.Current.StartItems.Count == 1 && service.Current.StartItems["Wood"] == 2 &&
-            !service.Current.AutoRequireServerMods && initial.AutoRequireServerMods &&
             initial.MaxPlayers == 10 && initial.LoadServerCharacterOnJoin && HasDefaultStartItems(initial),
             "Two identical samples apply the complete candidate");
         Check(File.ReadAllText(path, Utf8) == edit, "Reload never rewrites existing contents/comments");
@@ -250,6 +244,9 @@ startItems:
         File.SetLastWriteTimeUtc(path, stamp);
         Poll(service, root, Apply); Poll(service, root, Apply);
         Check(service.Current!.MaxCharactersPerAccount == 6, "Same-length edits with unchanged timestamps are detected by content");
+        Check(logs.Count(line => line.Contains("autoRequireServerMods: false") &&
+            line.Contains("ignored") && line.Contains("required.yml") && line.Contains("excluded")) == 1,
+            "Legacy false warns once with migration instructions, not on unrelated edits");
 
         foreach (string bad in new[] { "statCaps: {health: .nan}", "startItems:\n  - UnknownPrefab", "startItems: {Wood: 1}",
             "serverSettings: {maxPlayers: 251, maxCharactersPerAccount: 9, loadServerCharacterOnJoin: true}",
@@ -291,7 +288,7 @@ startItems:
         File.WriteAllText(path, "{}", Utf8);
         Poll(service, root, Apply); Poll(service, root, Apply);
         Check(service.Current!.MaxPlayers == 10 && service.Current.MaxCharactersPerAccount == 3 && service.Current.LoadServerCharacterOnJoin &&
-            service.Current.AutoRequireServerMods && HasDefaultStartItems(service.Current) && service.Current.MaximumDamage == 50000f,
+            HasDefaultStartItems(service.Current) && service.Current.MaximumDamage == 50000f,
             "Valid restoration recovers and omitted fields reset to the new defaults");
         File.WriteAllText(path, "serverSettings: {loadServerCharacterOnJoin: false}", Utf8);
         Poll(service, root, Apply); Poll(service, root, Apply);

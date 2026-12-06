@@ -14,7 +14,7 @@ ServerManager/
 ├── cron.yml                Scheduled commands
 ├── cron_last.yml           Saved scheduling progress — do not edit
 ├── Itemdata.yml            Item custom-data presets
-├── required.yml            Automatic requirements and exclusions (when enabled)
+├── required.yml            Automatic requirements and exclusions
 ├── required/               Required mod reference DLLs
 ├── optional/               Optional mod reference DLLs
 ├── characters/
@@ -27,14 +27,13 @@ ServerManager/
 └── cache/logos/            Downloaded client logos, when used
 ```
 
-Use spaces in YAML; spelling and case matter. Most settings reload after an edit settles. Changes to `maxPlayers` and `autoRequireServerMods` take effect next server session. Check the server log: an invalid edit need not replace the active settings. Leave generated lock files in place.
+Use spaces in YAML; spelling and case matter. Most settings reload after an edit settles. Changes to `maxPlayers` take effect next server session. Check the server log: an invalid edit need not replace the active settings. Leave generated lock files in place.
 
 ### ServerManager.yml defaults
 
 ```yaml
 serverSettings:
   maxPlayers: 10
-  autoRequireServerMods: true
   maxCharactersPerAccount: 3
   backupsPerProfile: 30
   loadServerCharacterOnJoin: true
@@ -65,11 +64,9 @@ Both action fields accept `log`, `kick` and `ban`. Forbidden items are exact pre
 
 ### Update or troubleshoot the modpack
 
-Install mods separately from the approval rules. Clients install plugins in `BepInEx/plugins` and BepInEx 5 preloader patchers in `BepInEx/patchers`. Install server mods where their authors specify. In either mode, ServerManager requires its own matching DLL automatically.
+Install mods separately from the approval rules. Clients install plugins in `BepInEx/plugins` and BepInEx 5 preloader patchers in `BepInEx/patchers`. Install server mods where their authors specify. ServerManager requires its own matching DLL automatically.
 
-**Manual approval.** Set `autoRequireServerMods: false` under `serverSettings` and restart the dedicated server or reopen the hosted world. Put copies of DLLs every player needs in `required/` and allowed extras in `optional/`. You can approve several hashes for a module by including multiple versions in the same folder.
-
-**Require installed server mods (default).** This also applies to existing servers that omit `autoRequireServerMods`. When upgrading, review `required.yml` and remove stale manual copies before players join. An explicit `false` stays in effect.
+**Upgrading from manual approval:** Since 1.3.0, ServerManager ignores the old `autoRequireServerMods` setting and warns if it was `false`. You can remove the line from `ServerManager.yml`. To keep managing a mod through the folders, mark it `excluded` in `required.yml`.
 
 At session start, ServerManager discovers server plugins and preloader patchers, records their DLL hashes and generates `ServerManager/required.yml` next to `ServerManager.yml`. Review it before opening the server to players. A dedicated server may have tools that clients should never install. An in-game host may have personal client mods that other players don't need.
 
@@ -88,13 +85,13 @@ patchers:
 | `required` (new discoveries) | The matching server DLL. A copy of the same module in `required/` is ignored with a warning, so an old reference cannot keep an earlier hash approved. Listing that module in `optional/` is a conflict and makes the policy invalid. |
 | `excluded` | Only the manual folder rules apply. This does **not** grant permission. Leave both folders empty for that module to keep it server-only, put an approved copy in `optional/` to allow it, or use `required/` to require a separately approved client build. |
 
-Keep using `required/` for additional client plugins or patchers that the server doesn't run. Never make the same module both required and optional. Remove stale manual copies: they can take effect again if you exclude a module or turn off automatic requirements. A DLL declaring both plugin and patcher entry points is checked as both. Standalone managed libraries are skipped; libraries merged into a plugin are part of its hash. Native DLLs aren't supported references.
+Keep using `required/` for additional client plugins or patchers that the server doesn't run. Never make the same module both required and optional. Remove stale manual copies: they can take effect again if you exclude or uninstall a module. A DLL declaring both plugin and patcher entry points is checked as both. Standalone managed libraries are skipped; libraries merged into a plugin are part of its hash. Native DLLs aren't supported references.
 
 **When updating:**
 
 - On startup, new modules default to `required`. Existing choices survive DLL updates if the identity stays the same. Removed entries are pruned; `required.yml.bak` keeps the file before the last pruning. The server may reformat the file when the list changes.
 - Only plugins in the BepInEx registry count. Check startup logs if a plugin disappears: a failed load can look like removal. If BepInEx reports dependency issues and entries are missing, ServerManager stops the reload instead of pruning. Fix the installation or remove the obsolete keys and retry.
-- For rule changes, edit the reference folders or, in automatic mode, the values in `required.yml`. Valid changes apply to new connections. Existing players aren't rechecked. `sm:modsreload` requests a policy reload, not a new startup scan.
+- For rule changes, edit the reference folders or the values in `required.yml`. Valid changes apply to new connections. Existing players aren't rechecked. `sm:modsreload` requests a policy reload, not a new startup scan.
 - For installed DLL changes, update the server and clients as appropriate, refresh any manual references, and restart the affected processes. For an in-game host, quit and relaunch Valheim. Review new entries and exclusions after startup. A matching version label alone doesn't guarantee a matching SHA-256 hash.
 - If a reload fails, the previous valid policy remains active. If the server has **never** loaded a valid policy, fix the first policy error in its log; reinstalling the client won't fix a bad server reference. `sm:modsstatus` shows server-loaded plugins, not proof of a client's admission. Test with a non-admin: verified admins still need required hashes but can use unlisted or mismatched optional mods.
 
@@ -113,7 +110,7 @@ For example, the Thunderstore and Hexium builds of BetterSleepBruh 2.1.7 have th
    └── BetterSleepBruh.hexium.dll
    ```
 
-3. If automatic requirements are on, change only the existing BetterSleepBruh entry under `plugins` in `required.yml` to `vapok.mods.bettersleepbruh: excluded`. Keep all other entries. Leaving it set to `required` would allow only the server build.
+3. Change only the existing BetterSleepBruh entry under `plugins` in `required.yml` to `vapok.mods.bettersleepbruh: excluded`. Keep all other entries. Leaving it set to `required` would allow only the server build.
 
 Here, `excluded` turns off the automatic rule, **not** the requirement from the folder. Each player installs one approved build. A missing mod or any other hash is rejected. Do not put the second build in `optional/`.
 

@@ -1495,15 +1495,6 @@ plugins: []
     $reloadDispose = $integrityServiceType.GetMethod("Dispose", $instanceAll)
     $completionType = [Threading.Tasks.TaskCompletionSource``1].MakeGenericType($prepareReload.ReturnType)
     try {
-        $reloadFields["_reloadPending"].SetValue($reloadFixture, $true)
-        $null = $reloadTick.Invoke($reloadFixture, [object[]]@())
-        Assert-True ($null -eq $reloadFields["_reloadTask"].GetValue($reloadFixture) -and
-            $reloadFields["_reloadPending"].GetValue($reloadFixture)) "A manual scan started before settings selected the policy mode."
-        $mode = $integrityServiceType.GetMethod("ApplyStartupMode", $instanceAll)
-        $null = $mode.Invoke($reloadFixture, [object[]]@($false))
-        $null = $mode.Invoke($reloadFixture, [object[]]@($true))
-        Assert-True ($integrityServiceType.GetField("_automaticAtStart", $instanceAll).GetValue($reloadFixture) -eq $false) `
-            "Live settings changed the startup policy mode."
         $pendingWorker = [Activator]::CreateInstance($completionType)
         $pendingCancellation = [Threading.CancellationTokenSource]::new()
         $pendingToken = $pendingCancellation.Token

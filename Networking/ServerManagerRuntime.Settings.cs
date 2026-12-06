@@ -151,7 +151,6 @@ internal static partial class ServerManagerRuntime
             Policy = state.Policy.WithGameplayLimits(settings.MaximumCarryWeight, settings.MaximumDamage),
             Generation = checked(state.PolicyGeneration + 1)
         }).ToArray();
-        ServerIntegrityService integrity = EnsureIntegrityService();
         _serverCharacterService?.ApplyServerSettings(settings);
         _serverCharacterOptions.MaxCharactersPerAccount = settings.MaxCharactersPerAccount;
         _serverCharacterOptions.MaxBackups = settings.BackupsPerProfile;
@@ -175,7 +174,6 @@ internal static partial class ServerManagerRuntime
         {
             ServerPlayerCapacity.NotifyReload(settings.MaxPlayers);
         }
-        integrity.ApplyStartupMode(settings.AutoRequireServerMods);
         return true;
     }
 
