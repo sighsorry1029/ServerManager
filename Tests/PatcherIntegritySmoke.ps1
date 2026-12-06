@@ -116,6 +116,92 @@ function New-Store([string]$Root, $Limits) {
     return $script:storeCtor.Invoke([object[]]@($Root, $Limits))
 }
 
+function New-AutomaticStore([string]$Root, $Limits, [string]$Patchers, [object[]]$Plugins) {
+    $store = New-Store $Root $Limits
+    $type = $script:plugin.GetType("ServerManager.AutomaticRequiredPolicy", $true)
+    $registry = New-List $script:pluginInfoType $Plugins
+    $ctor = Get-Ctor $type ([Type[]]@([string], $script:pluginEnumerable, [string], $script:limitsType))
+    $automatic = $ctor.Invoke([object[]]@($Root, $registry, $Patchers, $Limits))
+    $store.GetType().GetProperty("Automatic", $script:instanceAll).SetValue($store, $automatic, $null)
+    return $store
+}
+
+function Test-AutomaticPolicy([string]$Root, $Limits, $RegistryPlugin) {
+    $data = Join-Path $Root "data"
+    $yaml = Join-Path $data "required.yml"
+    $patchers = Join-Path $Root "patchers"
+    $installed = Join-Path $Root "plugins\installed.dll"
+    $patcher = Join-Path $patchers "renamed.dll"
+    $guid = "tests.mixed.plugin"
+    $key = "SmPatcherFixture.Auto / SmPatcherFixtures.Main"
+    $id = Get-PatcherId "SmPatcherFixture.Auto" "Main"
+    New-Fixture $installed "SmPatcherFixture.Plugin" -PluginGuid $guid
+    New-Fixture $patcher "SmPatcherFixture.Auto" @("Main")
+    $script:pluginInfoType.GetProperty("Location", $script:instanceAll).SetValue($RegistryPlugin, $installed, $null)
+    $store = New-AutomaticStore $data $Limits $patchers @($RegistryPlugin)
+    $first = $store.TryReload()
+    Assert-True ($first.Success -and $store.Current.Rules.Count -eq 2) "Initial automatic scan failed: $($first.Diagnostics.Message)"
+    $generated = [IO.File]::ReadAllText($yaml)
+    Assert-True ($generated.Contains("plugins:") -and $generated.Contains($guid) -and
+        $generated.Contains("patchers:") -and $generated.Contains($key)) "Generated keys do not identify both installed modules."
+    $client = Invoke-ClientBuild $patchers $Limits @($RegistryPlugin)
+    Assert-True ($client.Success -and (Invoke-Validation $store.Current $client.Manifest).Allowed -and
+        @($store.Current.Rules | Where-Object Requirement -eq Required).Count -eq 2) "Installed pair was not automatically required."
+
+    $manual = Join-Path $data "required\older.dll"
+    $optional = Join-Path $data "optional\older.dll"
+    New-Fixture $manual "SmPatcherFixture.Plugin" -PluginGuid $guid -Version "2.0.0.0"
+    $pinned = (Get-FileHash -LiteralPath $installed).Hash
+    New-Fixture $installed "SmPatcherFixture.Plugin" -PluginGuid $guid -Version "3.0.0.0"
+    $updated = Invoke-ClientBuild $patchers $Limits @($RegistryPlugin)
+    Assert-True ($store.TryReload().Success) "Redundant manual required reference rejected."
+    $rule = @($store.Current.Rules | Where-Object PluginGuid -eq $guid)[0]
+    Assert-True ($rule.AllowedSha256.Count -eq 1 -and $rule.AllowedSha256[0] -eq $pinned) "Manual reference widened the automatic hash pin."
+    Assert-True ($updated.Success -and -not (Invoke-Validation $store.Current $updated.Manifest $true).Allowed) "Live reload approved a changed server DLL even for an admin."
+    $updatedStore = New-AutomaticStore $data $Limits $patchers @($RegistryPlugin)
+    Assert-True ($updatedStore.TryReload().Success -and (Invoke-Validation $updatedStore.Current $updated.Manifest).Allowed -and
+        -not (Invoke-Validation $updatedStore.Current $client.Manifest).Allowed) "Restart did not replace the automatic hash."
+    Move-Item -LiteralPath $manual -Destination $optional
+    $previous = $store.Current
+    $conflict = $store.TryReload()
+    Assert-True (-not $conflict.Success -and $conflict.KeptPreviousSnapshot -and
+        [object]::ReferenceEquals($previous, $store.Current)) "Optional collision replaced the active policy."
+
+    $excluded = "plugins: { '$guid': excluded }" + [Environment]::NewLine + "patchers: { '$key': excluded }"
+    [IO.File]::WriteAllText($yaml, $excluded)
+    Assert-True ($store.TryReload().Success -and $store.Current.Rules.Count -eq 1 -and
+        $store.Current.Rules[0].PluginGuid -eq $guid -and $store.Current.Rules[0].Requirement -eq "Optional" -and
+        $store.Current.Rules[0].AllowedSha256[0] -eq (Get-FileHash -LiteralPath $optional).Hash) "Exclusions did not defer to manual policy."
+    Remove-Item -LiteralPath $optional
+    Assert-True ($store.TryReload().Success -and $store.Current.Rules.Count -eq 0 -and
+        -not (Invoke-Validation $store.Current $client.Manifest).Allowed) "Exclusion granted an implicit allowance."
+    $previous = $store.Current
+    foreach ($bad in @($excluded.Replace("excluded", "optional"), $excluded.Replace($guid, "tests.unknown"))) {
+        [IO.File]::WriteAllText($yaml, $bad)
+        Assert-True (-not $store.TryReload().Success -and [object]::ReferenceEquals($previous, $store.Current) -and
+            [IO.File]::ReadAllText($yaml) -ceq $bad) "Invalid edit changed the policy or overwrote the operator's file."
+    }
+    Remove-Item -LiteralPath $yaml
+    Assert-True (-not $store.TryReload().Success -and [object]::ReferenceEquals($previous, $store.Current) -and
+        -not [IO.File]::Exists($yaml)) "Missing live settings silently restored automatic requirements."
+
+    [IO.File]::WriteAllText($yaml, $excluded)
+    Remove-Item -LiteralPath $patcher
+    $blocked = New-AutomaticStore $data $Limits $patchers @($RegistryPlugin)
+    $auto = $blocked.GetType().GetProperty("Automatic", $script:instanceAll).GetValue($blocked, $null)
+    $auto.GetType().GetProperty("BlockPruning", $script:instanceAll).SetValue($auto, $true, $null)
+    Assert-True (-not $blocked.TryReload().Success -and $null -eq $blocked.Current -and
+        [IO.File]::ReadAllText($yaml) -ceq $excluded) "Incomplete startup pruned settings or published a partial policy."
+    $restart = New-AutomaticStore $data $Limits $patchers @($RegistryPlugin)
+    Assert-True ($restart.TryReload().Success -and $restart.Current.Rules.Count -eq 0 -and
+        [IO.File]::ReadAllText($yaml).Contains($guid) -and -not [IO.File]::ReadAllText($yaml).Contains($key)) "Restart lost an exclusion or retained a removed patcher."
+    Assert-True ([IO.File]::ReadAllText("$yaml.bak") -ceq $excluded) "Pruning did not preserve the previous file."
+    New-Fixture $patcher "SmPatcherFixture.Auto" @("Main")
+    $again = New-AutomaticStore $data $Limits $patchers @($RegistryPlugin)
+    Assert-True ($again.TryReload().Success -and $again.Current.Rules.Count -eq 1 -and
+        $again.Current.Rules[0].PluginGuid -eq $id -and $again.Current.Rules[0].Requirement -eq "Required") "Rediscovered patcher did not default to required."
+}
+
 function Get-PatcherId([string]$AssemblyName, [string]$TypeName) {
     $hasher = [Security.Cryptography.SHA256]::Create()
     try {
@@ -426,6 +512,7 @@ try {
     New-Fixture (Join-Path $mixedRoot "Patcher.dll") "SmPatcherFixture.Mixed" @("Main")
     $mixedBuild = Invoke-ClientBuild $mixedRoot (New-Limits 1) @($registryPlugin)
     Assert-True (-not $mixedBuild.Success -and $null -eq $mixedBuild.Manifest) "Combined client plugin/patcher count exceeded its limit."
+    Test-AutomaticPolicy (Join-Path $testRoot "automatic") $limits $registryPlugin
 
     # Same-length content mutation with restored timestamps must still be rehashed.
     $freshRoot = Join-Path $testRoot "fresh"

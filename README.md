@@ -14,7 +14,7 @@ Admins can chat and run commands from Discord without opening an RCON port.
 
 1. **Install on both sides.** Install BepInExPack Valheim (5.4.2360) and the same ServerManager version on the server and every client. For a manual install, put `ServerManager.dll` in `BepInEx/plugins`. Use matching game versions and **turn off crossplay**. If you already use a server-character mod, back up its saves before switching; do not run both.
 2. **Start the world once.** Start your dedicated server, or select **Start Server** when opening a world in-game. Look for the new `ServerManager` folder in the **Valheim save directory**, not in `BepInEx/config`. On Windows the default is `%USERPROFILE%\AppData\LocalLow\IronGate\Valheim\ServerManager`; with `-savedir` it is `<savedir>/ServerManager`. Give independent servers separate save directories.
-3. **Approve the modpack.** In that folder, copy required plugin and preloader patcher DLLs into `required/` and allowed extras into `optional/`. These are reference copies: install the actual mods separately. ServerManager includes itself automatically. Empty folders do **not** allow every mod.
+3. **Approve the modpack.** By default, players need the server's plugins and preloader patchers. Review `required.yml` and mark server-only mods `excluded`. Put extra required client DLLs in `required/` and allowed extras in `optional/`. Remove obsolete copies: these folders still apply to excluded mods. ServerManager includes itself automatically.
 4. **Choose who owns character progress.** In `ServerManager.yml`, under `serverSettings`, leave `loadServerCharacterOnJoin: true` to restore the server's character on each visit. Ask new players to create a fresh character, or [import their existing save](https://github.com/sighsorry1029/ServerManager/blob/main/docs/operator-guide.md#bring-an-existing-character). A progressed local character with no matching server save is refused, not overwritten. Choose `false` only if players should bring their local progress on **every** visit.
 5. **Test before inviting players.** Join with the modpack as a **non-admin** so admin exemptions don't hide a mod mismatch. Reconnect with the same character. In the server console, run `sm:status` to check the world and `sm:players` to see who's online. If joining fails, check the server's BepInEx log and the affected client's `BepInEx/LogOutput.log`.
 
@@ -26,13 +26,16 @@ Edit the generated **`ServerManager.yml`** on the server. Most edits reload whil
 
 | Decision | Default and what to change |
 | --- | --- |
+| Require installed server mods | On even if older settings omit the field. To use only manual folders for other mods, set `autoRequireServerMods: false` under `serverSettings` and restart the server or reopen the hosted world. |
 | Player slots | Under `serverSettings`, leave `maxPlayers: 10` to let the game or another mod decide. Set **11–250** to override it next time the server starts or the host reopens the world. |
 | Character slots and backups | `maxCharactersPerAccount: 3` and `backupsPerProfile: 30` under `serverSettings`. Lowering the character limit does not lock out existing characters. Verified admins and the local host bypass the creation limit. |
 | Starting gear | `startItems` replaces the **whole** starting inventory for new server characters. The default equips a midsummer crown and rag armor and adds a torch. Use exact prefab names, e.g. `Wood, 5`; use `[]` to start with nothing. No repeat grants on reconnect or import. |
 | Item and stat rules | `forbiddenItems` lists banned item prefabs. `statCaps` covers health, stamina, eitr, weight and damage; its default action is `log`. The damage cap defaults to **50000** and can block excessive damage even in log mode. |
 | Cheat detection | Under `cheatDetection`, `action` defaults to `kick`. Choose `log`, `kick` or `ban`. A detector diagnostic is not proof of cheating and does not mean DLL checks were skipped. |
 
-**How mod approval works:** Ordinary players need an exact approved SHA-256 match for every required DLL, and for every optional DLL they install. Unlisted plugins and patchers are rejected. Plain managed libraries such as `YamlDotNet.dll` are skipped. Verified admins may use extra mods or mismatched optional mods; **required hashes still apply**. Update the reference copies when your pack changes. The policy reloads for new connections; players still restart after changing patchers.
+**How mod approval works:** Ordinary players need an exact approved SHA-256 match for every required DLL, and for every optional DLL they install. Unlisted plugins and patchers are rejected. Plain managed libraries such as `YamlDotNet.dll` are skipped. Verified admins may use extra mods or mismatched optional mods; **required hashes still apply**.
+
+With automatic requirements on, use `required/` for additional client mods. Edits to the folders and `required.yml` apply to new connections. Restart after changing installed DLLs so the server picks up their new hashes. See [modpack updates and exceptions](https://github.com/sighsorry1029/ServerManager/blob/main/docs/operator-guide.md#update-or-troubleshoot-the-modpack).
 
 ## Save, restore and administer
 

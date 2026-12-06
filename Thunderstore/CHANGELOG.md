@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.11
+
+- **Upgrade notice:** Server plugins and preloader patchers are now required by default, even if your existing `ServerManager.yml` omits the new setting. To keep folder-only approval, set `autoRequireServerMods: false` under `serverSettings` before restarting.
+- Update ServerManager on the server and clients. After startup, review the generated `required.yml` before players join. Mark server-only tools and personal host mods `excluded`. This leaves approval to the manual folders, so remove any unwanted copies from `required/` or `optional/`.
+- Restart after changing installed mods. ServerManager refreshes hashes, adds new entries as `required`, and preserves existing choices. Edits to roles and reference folders apply to new connections without a restart.
+- To accept multiple builds of one required mod, mark it `excluded` and put every approved DLL in `required/`. Otherwise, an automatic requirement accepts only the server build. See the operator guide for a BetterSleepBruh example.
+
 ## 1.2.10
 
 - Admins can bring graves from anywhere in the world to the spot in front of a living, online player. Use `sm:graverecall name "Character Name"` for one character or `sm:graverecall steamid <Steam64>` for all characters ServerManager can verify on that account. The original graves keep their contents. Graves in use stay in place, and the command reports how many moved.

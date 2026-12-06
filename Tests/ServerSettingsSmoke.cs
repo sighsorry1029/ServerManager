@@ -64,6 +64,12 @@ internal static class ServerSettingsSmoke
             ServerSettings.Parse("{}").MaxPlayers == 10 &&
             ServerSettings.Parse("serverSettings: {}").MaxPlayers == 10,
             "Concurrent player override defaults to the disabled value 10 in every omitted/default path");
+        Check(ServerSettings.Defaults.AutoRequireServerMods && defaults.AutoRequireServerMods &&
+            ServerSettings.Parse("{}").AutoRequireServerMods &&
+            ServerSettings.Parse("serverSettings: {maxPlayers: 12}").AutoRequireServerMods &&
+            ServerSettings.Parse("serverSettings: {autoRequireServerMods: true}").AutoRequireServerMods &&
+            !ServerSettings.Parse("serverSettings: {autoRequireServerMods: false}").AutoRequireServerMods,
+            "Automatic requirements default on, including for existing files, unless explicitly disabled");
         Check(ServerSettings.Parse("serverSettings: {maxPlayers: 10}").MaxPlayers == 10 &&
             ServerSettings.Parse("serverSettings: {maxPlayers: 11}").MaxPlayers == 11 &&
             ServerSettings.Parse("serverSettings: {maxPlayers: 100}").MaxPlayers == 100 &&
@@ -145,6 +151,9 @@ startItems:
             "serverSettings: {loadServerCharacterOnJoin: {}}", "serverSettings:\n  loadServerCharacterOnJoin: |\n    true\n",
             "serverSettings: {loadServerCharacterOnJoin: !!bool true}",
             "serverSettings: {loadServerCharacterOnJoin: true, loadServerCharacterOnJoin: false}",
+            "autoRequireServerMods: true", "serverSettings: {autoRequireServerMods: 'true'}",
+            "serverSettings: {autoRequireServerMods: True}", "serverSettings: {autoRequireServerMods: 1}",
+            "serverSettings: {autoRequireServerMods: true, autoRequireServerMods: false}",
             "serverSettings: {backupOnly: true}", "serverSettings: {backupOnly: false}",
             "serverSettings: {loadServerCharacterOnJoin: true, backupOnly: false}",
             "serverSettings: {loadServerCharacterOnJoin: false, backupOnly: true}",
@@ -219,16 +228,20 @@ startItems:
             generated.Contains("11-250") && generated.Contains("including the listen host") &&
             generated.Contains("Restart required") && generated.Contains("other settings still reload"),
             "Generated YAML documents disabled default, inclusive bounds and session-scoped application");
+        Check(generated.Contains("autoRequireServerMods: true") &&
+            generated.Contains("autoRequireServerMods changes take effect on the next server session"),
+            "Generated YAML documents automatic requirements and the restart requirement");
         for (int index = 0; index < 100; ++index) service.Tick(root, Apply);
         Check(applies == 1 && PendingRead.GetValue(service) == null, "Ordinary frames schedule no disk reads before poll interval");
 
-        string edit = "# keep my comments\nserverSettings: {maxPlayers: 32, maxCharactersPerAccount: 7, loadServerCharacterOnJoin: false}\nstartItems:\n  - Wood, 2\n";
+        string edit = "# keep my comments\nserverSettings: {maxPlayers: 32, autoRequireServerMods: false, maxCharactersPerAccount: 7, loadServerCharacterOnJoin: false}\nstartItems:\n  - Wood, 2\n";
         File.WriteAllText(path, edit, Utf8);
         Poll(service, root, Apply);
         Check(applies == 1, "A single changed sample does not apply");
         Poll(service, root, Apply);
         Check(applies == 2 && service.Current!.MaxPlayers == 32 && service.Current.MaxCharactersPerAccount == 7 && !service.Current.LoadServerCharacterOnJoin &&
             service.Current.StartItems.Count == 1 && service.Current.StartItems["Wood"] == 2 &&
+            !service.Current.AutoRequireServerMods && initial.AutoRequireServerMods &&
             initial.MaxPlayers == 10 && initial.LoadServerCharacterOnJoin && HasDefaultStartItems(initial),
             "Two identical samples apply the complete candidate");
         Check(File.ReadAllText(path, Utf8) == edit, "Reload never rewrites existing contents/comments");
@@ -245,6 +258,7 @@ startItems:
             "serverSettings: {maxPlayers: 12, maxCharactersPerAccount: 0}",
             "serverSettings: {maxPlayers: 12}\nstartItems:\n  - UnknownPrefab",
             "serverSettings: {maxCharactersPerAccount: 9, loadServerCharacterOnJoin: 'true'}",
+            "serverSettings: {maxCharactersPerAccount: 9, autoRequireServerMods: 'false'}",
             "serverSettings: {maxProfilesPerAccount: 1, loadServerCharacterOnJoin: true}",
             "serverSettings: {maxCharactersPerAccount: 1, maxProfilesPerAccount: 9, loadServerCharacterOnJoin: true}",
             "serverSettings: {backupOnly: true}" })
@@ -277,7 +291,7 @@ startItems:
         File.WriteAllText(path, "{}", Utf8);
         Poll(service, root, Apply); Poll(service, root, Apply);
         Check(service.Current!.MaxPlayers == 10 && service.Current.MaxCharactersPerAccount == 3 && service.Current.LoadServerCharacterOnJoin &&
-            HasDefaultStartItems(service.Current) && service.Current.MaximumDamage == 50000f,
+            service.Current.AutoRequireServerMods && HasDefaultStartItems(service.Current) && service.Current.MaximumDamage == 50000f,
             "Valid restoration recovers and omitted fields reset to the new defaults");
         File.WriteAllText(path, "serverSettings: {loadServerCharacterOnJoin: false}", Utf8);
         Poll(service, root, Apply); Poll(service, root, Apply);

@@ -6,9 +6,14 @@ using System.Threading;
 
 namespace ServerManager
 {
+    internal interface IAutomaticRequiredPolicy
+    {
+        IReadOnlyList<ReferencePluginPolicyRecord> Read(CancellationToken token, List<string> warnings);
+    }
+
     /// <summary>
-    /// Publishes an immutable strict policy built only from the required and
-    /// optional reference-DLL folders. Reload is transactional: a complete scan
+    /// Publishes an immutable strict policy from manual and automatic sources.
+    /// Reload is transactional: a complete scan
     /// must validate before it replaces the last-known-good snapshot.
     /// </summary>
     public sealed class IntegrityPolicyStore
@@ -59,6 +64,7 @@ namespace ServerManager
         }
 
         public string SourceRoot { get; }
+        internal IAutomaticRequiredPolicy? Automatic { get; set; }
 
         /// <summary>
         /// Returns the current immutable snapshot or null before the first
@@ -79,6 +85,7 @@ namespace ServerManager
         // may publish it after checking that its folder-change request is current.
         internal sealed class ReloadCandidate
         {
+            internal readonly List<string> Warnings = new();
             internal readonly IReadOnlyList<string> SkippedLibraries;
             internal readonly IReadOnlyList<IntegrityPolicyRule> Rules;
             internal readonly IReadOnlyList<IntegrityDiagnostic> Diagnostics;
@@ -97,11 +104,34 @@ namespace ServerManager
             cancellationToken.ThrowIfCancellationRequested();
             ReferencePluginPolicyScanResult sourceScan = _referenceScanner.Scan(cancellationToken);
             List<IntegrityDiagnostic> diagnostics = sourceScan.Diagnostics.ToList();
+            var records = sourceScan.Records.ToList();
+            var warnings = new List<string>();
+            if (Automatic != null)
+            {
+                try
+                {
+                    var installed = Automatic.Read(cancellationToken, warnings);
+                    var ids = new HashSet<string>(installed.Select(item => item.Entry.IdentityKey), StringComparer.Ordinal);
+                    foreach (var item in records.Where(item => item.Requirement == IntegrityRequirement.Required &&
+                                 ids.Contains(item.Entry.IdentityKey)))
+                        warnings.Add("Ignoring manual required copy of " + item.Entry.Name +
+                            "; required.yml uses only the installed server hash.");
+                    records.RemoveAll(item => item.Requirement == IntegrityRequirement.Required && ids.Contains(item.Entry.IdentityKey));
+                    records.AddRange(installed);
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException) && !IntegrityCanonical.IsFatal(ex))
+                {
+                    diagnostics.Add(IntegrityCanonical.Error(IntegrityDiagnosticCodes.PolicySourceReadFailed,
+                        "required.yml: " + ex.Message));
+                }
+            }
             List<IntegrityPolicyRule> rules = diagnostics.Count == 0
-                ? BuildEffectiveRules(sourceScan.Records, diagnostics)
+                ? BuildEffectiveRules(records, diagnostics)
                 : new List<IntegrityPolicyRule>();
             cancellationToken.ThrowIfCancellationRequested();
-            return new ReloadCandidate(rules, diagnostics, sourceScan.SkippedLibraries);
+            var candidate = new ReloadCandidate(rules, diagnostics, sourceScan.SkippedLibraries);
+            candidate.Warnings.AddRange(warnings);
+            return candidate;
         }
 
         internal IntegrityPolicyReloadResult PublishReload(ReloadCandidate prepared)
@@ -155,7 +185,7 @@ namespace ServerManager
                             IntegrityDiagnosticCodes.PolicySourceRoleConflict,
                             (identity.Kind == IntegrityModuleKind.Patcher ? "Patcher identity '" : "Plugin GUID '") +
                             identity.PluginGuid +
-                            "' appears in both required and optional reference folders.",
+                            "' is both required and optional. Check the reference folders and any automatic requirements.",
                             identity.PluginGuid,
                             identity.Kind));
                     continue;

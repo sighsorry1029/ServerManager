@@ -199,6 +199,14 @@ namespace ServerManager
             return PatcherMetadata.ScanDirectory(patcherRoot, limits, cancellationToken);
         }
 
+        internal static Func<CancellationToken, IntegrityManifestBuildResult> CaptureServerPlugins(
+            IEnumerable<PluginInfo> plugins, IntegrityLimits limits)
+        {
+            // Snapshot BepInEx metadata on the main thread; only file IO runs on the worker.
+            var records = CaptureRecords(plugins);
+            return token => BuildSnapshot(records, limits, token, null);
+        }
+
         private static PluginRecord?[] CaptureRecords(IEnumerable<PluginInfo> pluginInfos)
         {
             return pluginInfos.Select(plugin => plugin == null || plugin.Metadata == null

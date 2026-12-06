@@ -42,6 +42,8 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
     private FileSystemWatcher? _requiredWatcher;
     private FileSystemWatcher? _optionalWatcher;
     private FileSystemWatcher? _rootWatcher;
+    private FileSystemWatcher? _automaticWatcher;
+    private bool? _automaticAtStart;
     private readonly string _requiredSourceRoot;
     private readonly string _optionalSourceRoot;
     private readonly object _reloadGate = new();
@@ -106,15 +108,31 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
         // Watch before the first scan. Until the worker publishes a valid policy,
         // admission remains closed; no empty/default allow policy is substituted.
         Reload();
-        _log.LogInfo("Preparing the initial mod folder policy in the background; connections remain refused until it is ready.");
+        _log.LogInfo("Waiting for valid server settings and the initial mod policy; connections remain refused until both are ready.");
     }
 
-    private FileSystemWatcher CreatePolicySourceWatcher(string sourceRoot)
+    // Called only after the game thread accepts a complete settings candidate.
+    // Do not let a folder event or a manual reload publish a temporary manual policy.
+    internal void ApplyStartupMode(bool automatic)
+    {
+        if (!_automaticAtStart.HasValue)
+        {
+            _automaticAtStart = automatic;
+            _log.LogInfo("Mod policy autoRequireServerMods=" + automatic + ".");
+        }
+        else if (_automaticAtStart.Value != automatic)
+        {
+            _log.LogWarning("Changing autoRequireServerMods requires a server restart; the active value remains " +
+                _automaticAtStart.Value + ".");
+        }
+    }
+
+    private FileSystemWatcher CreatePolicySourceWatcher(string sourceRoot, bool automaticFile = false)
     {
         FileSystemWatcher watcher = new(sourceRoot)
         {
-            Filter = "*",
-            IncludeSubdirectories = true,
+            Filter = automaticFile ? AutomaticRequiredPolicy.FileName : "*",
+            IncludeSubdirectories = !automaticFile,
             NotifyFilter = PolicyWatcherNotifyFilters,
             SynchronizingObject = ThreadingHelper.SynchronizingObject
         };
@@ -640,7 +658,7 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
     {
         lock (_reloadGate)
         {
-            if (_disposed)
+            if (_disposed || !_automaticAtStart.HasValue)
             {
                 return;
             }
@@ -661,6 +679,8 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
                     {
                         bool initialLoad = _policyStore.Current == null;
                         IntegrityPolicyReloadResult result = _policyStore.PublishReload(candidate);
+                        foreach (string warning in candidate.Warnings)
+                            _log.LogWarning(warning);
                         LogReload(result, initialLoad);
                         if (result.Success)
                         {
@@ -692,6 +712,30 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
             {
                 ScheduleFailedReloadRetryLocked(now);
                 return;
+            }
+
+            if (_automaticAtStart.Value && _policyStore.Automatic == null)
+            {
+                try
+                {
+                    // Snapshot the BepInEx registry on the game thread, once per
+                    // server. DependencyErrors also includes version warnings;
+                    // err on the side of retaining entries in that case.
+                    _policyStore.Automatic = new AutomaticRequiredPolicy(
+                        _dataRoot,
+                        Chainloader.PluginInfos.Values.Where(plugin => !string.Equals(
+                            plugin.Metadata.GUID, ServerManagerPlugin.ModGuid, StringComparison.OrdinalIgnoreCase)),
+                        Paths.PatcherPluginPath, _limits)
+                    {
+                        BlockPruning = Chainloader.DependencyErrors.Count != 0
+                    };
+                }
+                catch (Exception exception) when (!IntegrityCanonical.IsFatal(exception))
+                {
+                    _log.LogError("Could not capture the automatic server mod policy: " + exception.Message);
+                    ScheduleFailedReloadRetryLocked(now);
+                    return;
+                }
             }
 
             _reloadCancellation = new CancellationTokenSource();
@@ -845,6 +889,11 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
                 DisposePolicyWatcher(_optionalWatcher, rootWatcher: false);
                 _optionalWatcher = null;
             }
+            else if (ReferenceEquals(sender, _automaticWatcher))
+            {
+                DisposePolicyWatcher(_automaticWatcher, rootWatcher: false);
+                _automaticWatcher = null;
+            }
             else if (ReferenceEquals(sender, _rootWatcher))
             {
                 // A lost root-directory notification could have hidden a
@@ -875,6 +924,18 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
     private bool TryEnsurePolicyWatchersLocked()
     {
         bool success = true;
+        if (_automaticAtStart == true && _automaticWatcher == null)
+        {
+            try
+            {
+                _automaticWatcher = CreatePolicySourceWatcher(_dataRoot, automaticFile: true);
+            }
+            catch (Exception exception) when (!IntegrityCanonical.IsFatal(exception))
+            {
+                success = false;
+                _log.LogError("Could not watch required.yml: " + exception.Message);
+            }
+        }
         if (_requiredWatcher == null &&
             Directory.Exists(_requiredSourceRoot))
         {
@@ -990,10 +1051,8 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
 
     private bool IsRelevantPolicyPath(string? path)
     {
-        return IsRelevantPolicyPath(
-            path,
-            _requiredSourceRoot,
-            _optionalSourceRoot);
+        return IsRelevantPolicyPath(path, _requiredSourceRoot, _optionalSourceRoot) ||
+               (_automaticAtStart == true && IsSamePath(path, Path.Combine(_dataRoot, AutomaticRequiredPolicy.FileName)));
     }
 
     internal static bool IsRelevantPolicyPath(
@@ -1108,6 +1167,7 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
         FileSystemWatcher? requiredWatcher;
         FileSystemWatcher? optionalWatcher;
         FileSystemWatcher? rootWatcher;
+        FileSystemWatcher? automaticWatcher;
         lock (_reloadGate)
         {
             if (_disposed)
@@ -1133,6 +1193,8 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
             requiredWatcher = _requiredWatcher;
             optionalWatcher = _optionalWatcher;
             rootWatcher = _rootWatcher;
+            automaticWatcher = _automaticWatcher;
+            _automaticWatcher = null;
             _requiredWatcher = null;
             _optionalWatcher = null;
             _rootWatcher = null;
@@ -1141,5 +1203,6 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
         DisposePolicyWatcher(requiredWatcher, rootWatcher: false);
         DisposePolicyWatcher(optionalWatcher, rootWatcher: false);
         DisposePolicyWatcher(rootWatcher, rootWatcher: true);
+        DisposePolicyWatcher(automaticWatcher, rootWatcher: false);
     }
 }
