@@ -596,7 +596,17 @@ namespace ServerManager
         internal const int MaximumReportedCharacterNameBytes = 384;
         internal const int MaximumManifestMetadataBytes = sizeof(ushort) + MaximumReportedCharacterNameBytes;
 
-        private const int MaximumPlayerMessageBytes = 1112; // key + four bounded arguments, including lengths
+        internal const string ModDetailsKey = "sm_mod_details";
+        internal const int MaxModDetailsBytes = 8192;
+        private const int MaximumPlayerMessageBytes = MaxModDetailsBytes + 76; // key, count and one length
+
+        private static int ArgumentLimit(ProtocolRejectCode code, string key, int count)
+        {
+            if (key != ModDetailsKey) return 256;
+            if (code != ProtocolRejectCode.ManifestRejected || count != 1)
+                throw new InvalidDataException("Invalid mod detail envelope.");
+            return MaxModDetailsBytes;
+        }
         private static readonly Encoding RejectUtf8 = new UTF8Encoding(false, true);
         public const int FixedHeaderBytes =
             sizeof(int) + sizeof(ushort) + sizeof(byte) + sizeof(uint) +
@@ -1196,8 +1206,9 @@ namespace ServerManager
                     (rejection.PlayerMessageKey.Length == 0 && arguments.Length != 0))
                     throw new InvalidDataException("Invalid player message metadata.");
                 writer.Write(arguments.Length);
+                int argumentLimit = ArgumentLimit(rejection.Code, rejection.PlayerMessageKey, arguments.Length);
                 foreach (string argument in arguments)
-                    WritePlayerMessageString(writer, argument, 256);
+                    WritePlayerMessageString(writer, argument, argumentLimit);
                 writer.Flush();
                 payload = stream.ToArray();
             }
@@ -1230,8 +1241,9 @@ namespace ServerManager
                 if (!IsPlayerMessageKey(key) || count < 0 || count > 4 || (key.Length == 0 && count != 0))
                     throw new InvalidDataException("Invalid player message metadata.");
                 string[] arguments = new string[count];
+                int argumentLimit = ArgumentLimit(code, key, count);
                 for (int index = 0; index < count; ++index)
-                    arguments[index] = ReadPlayerMessageString(reader, 256);
+                    arguments[index] = ReadPlayerMessageString(reader, argumentLimit);
                 if (stream.Position != stream.Length)
                     throw new InvalidDataException("Trailing rejection data.");
                 return new ProtocolRejection(code, diagnostic, legacy).WithPlayerMessage(key, arguments);

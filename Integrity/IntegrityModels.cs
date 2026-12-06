@@ -230,7 +230,8 @@ namespace ServerManager
             string name,
             string fileSha256,
             IntegrityLimits limits,
-            IntegrityModuleKind kind)
+            IntegrityModuleKind kind,
+            string localVersion = "")
         {
             if (limits == null)
             {
@@ -278,6 +279,7 @@ namespace ServerManager
             Kind = kind;
             Name = canonicalName;
             FileSha256 = canonicalHash;
+            LocalVersion = localVersion;
         }
 
         /// <summary>
@@ -293,6 +295,9 @@ namespace ServerManager
         public string Name { get; }
 
         public string FileSha256 { get; }
+
+        // Display only. Never serialized in the admission manifest or used for validation.
+        internal string LocalVersion { get; }
     }
 
     /// <summary>
@@ -486,8 +491,7 @@ namespace ServerManager
 
         public IReadOnlyList<string> AllowedSha256 => _allowedSha256;
 
-        // Server-local preview metadata only. Versions are never admission evidence
-        // and are deliberately absent from the integrity manifest and wire codec.
+        // Preview and rejection labels only. Versions are never admission evidence.
         internal IReadOnlyList<string> AllowedVersions => _allowedVersions;
 
         internal bool AllowsHash(string canonicalSha256)

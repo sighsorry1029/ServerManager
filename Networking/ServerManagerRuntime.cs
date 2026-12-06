@@ -7235,6 +7235,7 @@ internal static partial class ServerManagerRuntime
             long elapsed = preparation.ElapsedMilliseconds;
             session.ManifestPreparation = null;
             preparation.Dispose();
+            PluginManifestScanner.RememberSentVersions(manifest);
             SendClientManifestResponse(session, encoded.Payload);
             ServerManagerPlugin.Log.LogInfo(
                 "Client manifest prepared asynchronously: " + manifest.Entries.Count +
@@ -10189,6 +10190,7 @@ internal static partial class ServerManagerRuntime
 
     private static ClientConnection CreateClientConnection(ZRpc rpc, ZNet? network)
     {
+        PluginManifestScanner.RememberSentVersions(null);
         CancelClientManifestPreparation(_client);
         PluginManifestScanner.Preparation? preparation = null;
         if (network != null && ReferenceEquals(_manifestPreparationNetwork, network))

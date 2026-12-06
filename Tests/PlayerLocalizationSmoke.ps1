@@ -686,6 +686,33 @@ try {
 
     $playerMessages = $plugin.GetType('ServerManager.PlayerConnectionMessages', $true)
     $fromRejection = $playerMessages.GetMethod('FromRejection', $allStatic)
+    # A real rejection round trip must preserve the long list and distinguish
+    # an older version from a different binary with the same version label.
+    $manifestReject = New-Rejection 'ManifestRejected'
+    $sent = $plugin.GetType('ServerManager.PluginManifestScanner', $true).GetField('_sentVersions', $allStatic)
+    $beforeVersions = $sent.GetValue($null)
+    try {
+        $sent.SetValue($null, [string[]]@('1.8.0','2.1.7'))
+        $rows = @('3','U|0|Example|1.8.1,1.8.2','U|1|BetterSleepBruh|2.1.7','R|0|OldMod|')
+        $rows += @(1..60 | ForEach-Object { "I|-1|Missing Mod $_|1.0.0" })
+        $notice = With-PlayerMessage $manifestReject 'sm_mod_details' ([string[]]@($rows -join "`n"))
+        $decoded = (Encode-And-DecodeReject $notice).Rejection
+        $display = $fromRejection.Invoke($null, [object[]]@($decoded))
+        Assert-True ($display.Contains('Example') -and $display.Contains('1.8.1, 1.8.2') -and
+            $display.Contains('1.8.0') -and $display.Contains('BetterSleepBruh (2.1.7)') -and
+            $display.Contains((Localized 'English' 'sm_mod_build_title')) -and
+            $display.Contains('Missing Mod 60 (1.0.0)') -and $display.Contains('OldMod (1.8.0)') -and
+            $display.Contains((Localized 'English' 'sm_mod_omitted' @('3'))) -and
+            -not $display.Contains($manifestReject.SafeMessage)) 'Detailed localized rejection lost rows or exposed a diagnostic.'
+        foreach ($invalidRow in @('U|0|<size=200>|1.0', 'I|-1|Example|not-a-version', 'R|99999|Example|')) {
+            $bad = With-PlayerMessage $manifestReject 'sm_mod_details' ([string[]]@("0`n$invalidRow"))
+            Assert-True ($fromRejection.Invoke($null, [object[]]@($bad)) -ceq (Localized 'English' 'sm_mod_report_invalid')) 'Malformed detail was rendered.'
+        }
+        Assert-Throws { Encode-And-DecodeReject (With-PlayerMessage $manifestReject 'sm_mod_details' ([string[]]@('x' * 8193))) }
+        Assert-Throws { Encode-And-DecodeReject (With-PlayerMessage $source 'sm_mod_details' ([string[]]@('x'))) }
+        Assert-Throws { Encode-And-DecodeReject (With-PlayerMessage $manifestReject 'sm_mod_details' ([string[]]@('x','y'))) }
+    }
+    finally { $sent.SetValue($null, $beforeVersions) }
     foreach ($menuGuideKey in $menuGuideKeys) {
         $menuRejection = With-PlayerMessage (New-Rejection 'InternalError' 'PRIVATE_REMOTE_DIAGNOSTIC') $menuGuideKey ([string[]]@())
         $menuRejectionText = $fromRejection.Invoke($null, [object[]]@($menuRejection))

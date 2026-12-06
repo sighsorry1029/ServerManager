@@ -225,7 +225,7 @@ namespace ServerManager
                         displayName,
                         requirement,
                         hashes,
-                        group.Select(item => item.Version),
+                        group.Select(item => item.Entry.LocalVersion),
                         identity.Kind));
             }
 
@@ -254,7 +254,8 @@ namespace ServerManager
                         IntegrityRequirement.Required,
                         selfHashes,
                         sourceRecords.Where(record => record.Entry.IdentityKey == _selfEntry.IdentityKey)
-                            .Select(record => record.Version),
+                            .Select(record => record.Entry.LocalVersion)
+                            .Concat(new[] { _selfEntry.LocalVersion }),
                         IntegrityModuleKind.Plugin);
             }
 

@@ -1156,6 +1156,37 @@ try {
         $serviceFixture,
         $serviceStore)
     try {
+        # Exercise the real admission path, including sorted manifest indices and
+        # the legacy fallback when the client's ServerManager build differs.
+        $own = 'sighsorry.servermanager'
+        $integrityServiceType.GetField('_ownHash', $instanceAll).SetValue($serviceFixture, $allowedHash)
+        $versionRuleCtor = Get-ExactConstructor -Type $policyRuleType -BindingFlags $instanceAll -ParameterTypes (
+            [Type[]]@([string], [string], $requirementType, $stringEnumerableType, $stringEnumerableType))
+        $versionRule = $versionRuleCtor.Invoke([object[]]@($requiredGuid, 'Example', $requiredRule.Requirement,
+            [string[]]@($allowedHash), [string[]]@('1.8.1','1.8.2')))
+        $detailRules = @((New-PolicyRule $own 'ServerManager' 'Required' @($allowedHash)), $versionRule)
+        foreach ($i in 1..200) {
+            $detailRules += New-PolicyRule "missing.$i" ("Missing Mod " + $i + ('x' * 32)) 'Required' @($allowedHash)
+        }
+        $currentPolicyField.SetValue($serviceStore, (New-Policy $detailRules))
+        foreach ($clientHash in @($allowedHash, $otherHash)) {
+            $client = New-Manifest @((New-ManifestEntry $own 'ServerManager' $clientHash), $wrongHashEntry)
+            $admission = Invoke-ServiceAdmission $serviceFixture ([byte[]](Invoke-Encode $client).Payload) $false
+            $reject = $admission.Decision.Rejection
+            $key = $reject.GetType().GetProperty('PlayerMessageKey', $instanceAll).GetValue($reject, $null)
+            $fields = $reject.GetType().GetProperty('PlayerMessageArguments', $instanceAll).GetValue($reject, $null)
+            if ($clientHash -eq $otherHash) {
+                Assert-True ($key -eq 'sm_mod_mismatch' -and $fields.Count -eq 3) 'Older client lost its short notice.'
+                continue
+            }
+            $detail = $fields[0]
+            $rows = $detail.Split([char]10)
+            Assert-True ($key -eq 'sm_mod_details' -and $fields.Count -eq 1 -and
+                $rows -contains 'U|0|Example|1.8.1,1.8.2' -and $rows.Count -gt 10 -and
+                [int]$rows[0] + $rows.Count - 1 -eq 201 -and [Text.Encoding]::UTF8.GetByteCount($detail) -le 8192 -and
+                -not $detail.Contains($allowedHash) -and -not $detail.Contains($requiredGuid)) "Detailed notice failed: key=$key rows=$($rows.Count) first=$($rows[0..3]) reason=$($reject.SafeMessage)"
+        }
+        $currentPolicyField.SetValue($serviceStore, $strictPolicy)
         foreach ($policyCase in $adminPolicyCases) {
             $caseManifest = New-Manifest $policyCase.Entries
             $casePayload = [byte[]](Invoke-Encode $caseManifest).Payload

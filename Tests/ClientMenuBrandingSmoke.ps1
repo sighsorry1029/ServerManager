@@ -1164,13 +1164,13 @@ foreach ($methodName in @(
     "RestoreActiveLayout",
     "ComposeMessage",
     "CalculatePanelHeight",
-    "CalculatePageNumber",
+    "LastTopLine",
+    "WheelLines",
     "Reflow",
     "Tick",
-    "CreatePager",
-    "CreatePageButton",
-    "CreatePageLabel",
-    "ChangePage")) {
+    "CreateViewport",
+    "CreateScrollbar",
+    "ScrollTo")) {
     $method = $panelPresentationType.Methods |
         Where-Object Name -eq $methodName |
         Select-Object -First 1
@@ -1178,7 +1178,6 @@ foreach ($methodName in @(
         "Missing connection-error presentation method $methodName."
     $panelMethods[$methodName] = $method
 }
-Assert-InactiveTmpCreation $panelMethods['CreatePageLabel']
 
 # Verify the installed TMP lifecycle this ordering protects, without running
 # Unity objects outside the game. A changed dependency needs an explicit review.
@@ -1337,7 +1336,7 @@ Assert-True (
     "Panel restoration does not release its captured layout state."
 
 # Keep Valheim's existing wooden Image/ButtonOk hierarchy. Additional controls
-# belong to the pager only; the original panel and OK action stay in place.
+# belong to the temporary scroll area; the original panel and OK action stay in place.
 $presentationTypes = @(Get-NestedTypeDefinitions $panelPresentationType)
 $presentationInstructions = @($presentationTypes | ForEach-Object { $_.Methods } |
     Where-Object HasBody |
@@ -1349,17 +1348,17 @@ Assert-True (
     $presentationStrings -contains "Image" -and
     $presentationStrings -contains "ButtonOk") `
     "The presenter no longer reuses Valheim's wooden Image/ButtonOk hierarchy."
-$creatorNames = @('CreatePager', 'CreatePageButton', 'CreatePageLabel')
+$creatorNames = @('CreateViewport', 'CreateScrollbar', 'CreateStripe')
 foreach ($presentationMethod in @($presentationTypes | ForEach-Object { $_.Methods } | Where-Object HasBody)) {
     $visualCalls = @($presentationMethod.Body.Instructions |
         Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] } |
         ForEach-Object { $_.Operand.Name })
     Assert-True ($visualCalls -notcontains 'Instantiate') `
-        'The pager clones existing UI, potentially retaining the OK persistent listener.'
+        'The scroll area clones existing UI, potentially retaining the OK persistent listener.'
     if ($presentationMethod.Name -notin $creatorNames) {
         foreach ($skinMutation in @('set_sprite', 'set_material', 'set_color', 'AddComponent')) {
             Assert-True ($visualCalls -notcontains $skinMutation) `
-                ('The presenter changes UI skin/components outside owned pager construction: ' + $presentationMethod.Name)
+                ('The presenter changes UI skin/components outside owned scroll area construction: ' + $presentationMethod.Name)
         }
     }
 }
@@ -1367,15 +1366,20 @@ $restoreStrings = @($restoreInstructions |
     Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] -or $_.Operand -is [Mono.Cecil.FieldReference] } |
     ForEach-Object { $_.Operand.Name })
 Assert-True ($restoreCalls -contains 'Destroy' -and
-    ($restoreStrings -contains 'Pager' -or $restoreStrings -contains 'get_Pager')) `
-    'Presenter cleanup does not release its owned pager object.'
+    ($restoreStrings -contains 'Controls' -or $restoreStrings -contains 'get_Controls')) `
+    'Presenter cleanup does not release its owned scroll controls.'
+$restoreBody = @($panelMethods['RestoreActiveLayout'].Body.Instructions)
+$restoreLabel = $restoreBody | Where-Object { $_.Operand.Name -eq 'Restore' } | Select-Object -First 1
+$destroyControls = $restoreBody | Where-Object { $_.Operand.Name -eq 'Destroy' } | Select-Object -First 1
+Assert-True ($null -ne $restoreLabel -and $restoreLabel.Offset -lt $destroyControls.Offset) `
+    'Cleanup can destroy the borrowed vanilla label together with its temporary viewport.'
 $destroyInstructions = @($presentationInstructions |
     Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name -eq 'Destroy' })
 foreach ($destroyInstruction in $destroyInstructions) {
     Assert-True ($null -ne $destroyInstruction.Previous -and
         $destroyInstruction.Previous.Operand -is [Mono.Cecil.MethodReference] -and
-        $destroyInstruction.Previous.Operand.Name -eq 'get_Pager') `
-        'Connection panel cleanup can destroy an original vanilla UI object instead of only its owned pager.'
+        $destroyInstruction.Previous.Operand.Name -eq 'get_Controls') `
+        'Connection panel cleanup can destroy an original vanilla UI object instead of only its own controls.'
 }
 $captureCalls = @($presentationTypes | ForEach-Object { $_.Methods } |
     Where-Object { $_.IsConstructor -and $_.HasBody } |
@@ -1398,12 +1402,12 @@ Assert-True ($allPresentationCalls -contains 'RemoveTextFromCache' -and
     $restoreCalls -contains 'TryGetLocalizationTextMeshStrings' -and
     $restoreCalls -contains 'set_Item') `
     'The temporary literal notice is not detached from and restored to the vanilla localization cache.'
-$changePageCalls = @(Get-PresentationInstructions $panelMethods['ChangePage'] |
+$scrollCalls = @(Get-PresentationInstructions $panelMethods['ScrollTo'] |
     Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] } |
     ForEach-Object { $_.Operand.Name })
-Assert-True ($changePageCalls -contains 'CalculatePageNumber' -and
-    $changePageCalls -contains 'set_pageToDisplay') `
-    'Page controls do not use the bounded page-index calculation.'
+Assert-True ($scrollCalls -contains 'set_anchoredPosition' -and
+    $scrollCalls -contains 'SetValueWithoutNotify' -and $scrollCalls -notcontains 'ForceMeshUpdate') `
+    'Scrolling must move the existing text and sync the handle without rebuilding the mesh or re-entering the drag callback.'
 $tickInstructions = @($panelMethods['Tick'].Body.Instructions)
 $tickCalls = @($tickInstructions |
     Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] } |
@@ -1417,15 +1421,16 @@ $tickStrings = @($tickInstructions |
 Assert-True ($tickCalls -contains 'GetMouseScrollWheel' -and
     $tickCalls -contains 'GetKeyDown' -and $tickCalls -contains 'GetButtonDown' -and
     $tickStrings -contains 'JoyLBumper' -and $tickStrings -contains 'JoyRBumper') `
-    'Long notices are not accessible using mouse, keyboard and gamepad page controls.'
+    'Long notices are not accessible using mouse, keyboard and gamepad controls.'
 $reflowCalls = @(Get-PresentationInstructions $panelMethods['Reflow'] |
     Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] } |
     ForEach-Object { $_.Operand.Name })
 Assert-True ($reflowCalls -contains 'set_sizeDelta' -and
     $reflowCalls -contains 'get_rectTransform' -and
     $reflowCalls -contains 'set_offsetMin' -and $reflowCalls -contains 'set_offsetMax' -and
-    $reflowCalls -contains 'ForceMeshUpdate') `
-    'Panel reflow does not update geometry and regenerate the native TMP pages.'
+    $reflowCalls -contains 'ForceMeshUpdate' -and $reflowCalls -contains 'LastTopLine' -and
+    $tickCalls -contains 'RectangleContainsScreenPoint' -and $tickCalls -contains 'WheelLines') `
+    'Panel reflow or pointer-scoped line scrolling is disconnected.'
 
 $brandingSource = [IO.File]::ReadAllText($brandingSourcePath)
 Assert-True (
@@ -1822,12 +1827,12 @@ foreach ($guideGeometry in @(
 }
 
 $applyInstructions = @(Get-PresentationInstructions $panelMethods['AfterShow'])
-Assert-True (Test-ConstantIntSetter $applyInstructions 'set_overflowMode' ([int][TMPro.TextOverflowModes]::Page)) `
-    'Connection notices still use clipping/ellipsis instead of native TMP pagination.'
+Assert-True (Test-ConstantIntSetter $applyInstructions 'set_overflowMode' ([int][TMPro.TextOverflowModes]::Overflow)) `
+    'Connection notices must render the entire message inside the masked viewport.'
 Assert-True (Test-ConstantIntSetter $applyInstructions 'set_richText' 0) `
     'Connection notices can execute rich-text markup in mod/player names.'
 Assert-True (Test-ConstantIntSetter $applyInstructions 'set_enableAutoSizing' 0) `
-    'Long notices can be made unreadably small instead of using another page.'
+    'Long notices can be made unreadably small instead of scrolling.'
 foreach ($visibilitySetter in @('set_maxVisibleCharacters', 'set_maxVisibleWords', 'set_maxVisibleLines')) {
     Assert-True (Test-ConstantIntSetter $applyInstructions $visibilitySetter ([int]::MaxValue)) `
         ('The presenter retains a hidden TMP text visibility cap: ' + $visibilitySetter)
@@ -1835,7 +1840,7 @@ foreach ($visibilitySetter in @('set_maxVisibleCharacters', 'set_maxVisibleWords
 Assert-True (Test-ConstantIntSetter $applyInstructions 'set_firstVisibleCharacter' 0) `
     'The start of a repeated notice can be hidden by a previous TMP character offset.'
 
-# Exercise panel sizing and page bounds without constructing Unity objects.
+# Exercise panel sizing and scroll bounds without constructing Unity objects.
 # A repeated presentation must not accumulate growth, and a low-resolution
 # canvas must constrain even an oversized original panel.
 $composeMessage = Get-StaticMethod `
@@ -1846,10 +1851,8 @@ $calculatePanelHeight = Get-StaticMethod `
     $runtimePanelPresentationType `
     "CalculatePanelHeight" `
     3
-$calculatePageNumber = Get-StaticMethod `
-    $runtimePanelPresentationType `
-    "CalculatePageNumber" `
-    3
+$lastTopLine = Get-StaticMethod $runtimePanelPresentationType 'LastTopLine' 3
+$wheelLines = Get-StaticMethod $runtimePanelPresentationType 'WheelLines' 2
 
 $composedMessage = [string]$composeMessage.Invoke(
     $null,
@@ -1877,7 +1880,7 @@ Assert-True (
         [object[]]@("", "  Detail only.  ")) -eq "Detail only.") `
     "Connection-error composition no longer handles empty halves cleanly."
 
-# Presentation must paginate the complete reason, not remove its tail. Cover
+# Presentation must scroll through the complete reason, not remove its tail. Cover
 # ordinary new-character guidance, Korean, rich-text-looking literal input and
 # large mod mismatch lists independently of a running Unity canvas.
 $longModList = ((1..160 | ForEach-Object {
@@ -1914,7 +1917,7 @@ $invalidRenderedHeight = [single]$calculatePanelHeight.Invoke(
     [object[]]@([single]200, [single]::NaN, [single]800))
 Assert-Near $unchangedPanelHeight 200 `
     "Short text changed the vanilla panel height."
-Assert-Near $grownPanelHeight 640 `
+Assert-Near $grownPanelHeight 620 `
     "Long text did not receive the expected chrome allowance."
 Assert-Near $clampedPanelHeight 500 `
     "Long text exceeded the available canvas height."
@@ -1943,19 +1946,25 @@ foreach ($geometryFixture in @(
             'Panel geometry escaped its finite canvas height bound.'
     }
 }
-foreach ($pageFixture in @(
-    @(1, 1, 3, 2),
-    @(3, 1, 3, 3),
-    @(1, -1, 3, 1),
-    @(99, 0, 4, 4),
-    @(1, 1, 0, 1),
-    @(1, -1, -10, 1),
-    @([int]::MaxValue, [int]::MaxValue, 3, 3),
-    @([int]::MinValue, [int]::MinValue, 3, 1))) {
-    $pageResult = [int]$calculatePageNumber.Invoke(
-        $null, [object[]]@([int]$pageFixture[0], [int]$pageFixture[1], [int]$pageFixture[2]))
-    Assert-True ($pageResult -eq $pageFixture[3]) `
-        'Pager navigation escaped its available pages or overflowed integer arithmetic.'
+# Four visual lines of mixed heights (e.g. a wrap, blank line and fallback font).
+# The final line must fit fully without an extra empty scroll step at the end.
+$lines = [TMPro.TMP_LineInfo[]]::new(4)
+foreach ($i in 0..3) {
+    $line = [TMPro.TMP_LineInfo]::new()
+    $line.ascender = @(0, -25, -55, -75)[$i]
+    $line.descender = @(-22, -50, -73, -100)[$i]
+    $lines[$i] = $line
+}
+foreach ($fixture in @(@(100, 0), @(99, 1), @(75, 1), @(74, 2), @(44, 3), @(10, 3))) {
+    $result = $lastTopLine.Invoke($null, [object[]]@($lines, 4, [single]$fixture[0]))
+    Assert-True ($result -eq $fixture[1]) 'The last scroll position clips the final line or overscrolls.'
+}
+$remainder = [single]0
+foreach ($fixture in @(@(-0.15, 1), @(0.15, -1), @(-0.45, 3), @(0.03, 0), @(0.12, -1))) {
+    $wheelArgs = [object[]]@([single]$fixture[0], $remainder)
+    $steps = $wheelLines.Invoke($null, $wheelArgs)
+    $remainder = $wheelArgs[1]
+    Assert-True ($steps -eq $fixture[1]) 'Wheel input lost a notch, reversed direction or discarded fractional input.'
 }
 
 $tryParseEndpoint = Get-StaticMethod `

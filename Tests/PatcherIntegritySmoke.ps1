@@ -148,6 +148,27 @@ function Test-AutomaticPolicy([string]$Root, $Limits, $RegistryPlugin) {
     Assert-True ($client.Success -and (Invoke-Validation $store.Current $client.Manifest).Allowed -and
         @($store.Current.Rules | Where-Object Requirement -eq Required).Count -eq 2) "Installed pair was not automatically required."
 
+    # Rejection hints refer to the submitted manifest's canonical row, not the
+    # current contents of a folder. Labels must not enter the admission payload.
+    $remember = Get-Method $script:clientType "RememberSentVersions" ([Type[]]@($script:manifestType))
+    $lookup = Get-Method $script:clientType "InstalledVersion" ([Type[]]@([int]))
+    $remember.Invoke($null, [object[]]@($client.Manifest))
+    $encoded = $script:encode.Invoke($null, [object[]]@($client.Manifest))
+    $decoded = Invoke-Decode $encoded.Payload
+    Assert-True ($decoded.Success -and $decoded.Manifest.Entries.Count -eq 2) "Version fixture failed to round-trip."
+    for ($i = 0; $i -lt 2; ++$i) {
+        $entry = $decoded.Manifest.Entries[$i]
+        $expected = if ($entry.Kind.ToString() -eq "Plugin") { "1.0.0" } else { "1.0.0.0" }
+        $serverRule = $store.Current.Rules | Where-Object PluginGuid -eq $entry.PluginGuid
+        Assert-True (((Get-Hidden $serverRule "AllowedVersions") -join ",") -ceq $expected) "Automatic version label lost."
+        Assert-True ($lookup.Invoke($null, [object[]]@($i)) -ceq $expected) "Client version does not match submitted row."
+        Assert-True ((Get-Hidden $entry "LocalVersion") -ceq "") "Local version leaked into the admission manifest."
+    }
+    Assert-True ($lookup.Invoke($null, [object[]]@(-1)) -ceq "" -and
+        $lookup.Invoke($null, [object[]]@(2)) -ceq "") "Invalid row returned an installed version."
+    $remember.Invoke($null, [object[]]@($null))
+    Assert-True ($lookup.Invoke($null, [object[]]@(0)) -ceq "") "A new connection retained stale version labels."
+
     $manual = Join-Path $data "required\older.dll"
     $optional = Join-Path $data "optional\older.dll"
     New-Fixture $manual "SmPatcherFixture.Plugin" -PluginGuid $guid -Version "2.0.0.0"

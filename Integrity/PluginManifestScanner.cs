@@ -21,17 +21,31 @@ namespace ServerManager
         // This serializes asynchronous preparations, not server policy lookups.
         private static readonly SemaphoreSlim PreparationGate = new SemaphoreSlim(1, 1);
 
+        // Main thread only. Keep labels, not hashes or paths, in the exact order
+        // of the sent manifest. Neither speculative scans nor lobby previews publish here.
+        private static string[] _sentVersions = Array.Empty<string>();
+
+        internal static void RememberSentVersions(IntegrityManifest? manifest)
+        {
+            _sentVersions = manifest?.Entries.Select(entry => entry.LocalVersion).ToArray() ?? Array.Empty<string>();
+        }
+
+        internal static string InstalledVersion(int manifestIndex) =>
+            manifestIndex >= 0 && manifestIndex < _sentVersions.Length ? _sentVersions[manifestIndex] : string.Empty;
+
         private sealed class PluginRecord
         {
             internal PluginRecord(PluginInfo plugin)
             {
                 Guid = plugin.Metadata.GUID;
                 Name = plugin.Metadata.Name;
+                Version = plugin.Metadata.Version?.ToString() ?? string.Empty;
                 Location = plugin.Location;
             }
 
             internal string Guid { get; }
             internal string Name { get; }
+            internal string Version { get; }
             internal string Location { get; }
         }
 
@@ -448,7 +462,9 @@ namespace ServerManager
                         pluginGuid,
                         name,
                         sha256,
-                        limits));
+                        limits,
+                        IntegrityModuleKind.Plugin,
+                        pluginInfo.Version));
             }
 
             if (diagnostics.Count != 0)

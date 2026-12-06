@@ -43,6 +43,8 @@ internal static class PlayerConnectionMessages
 
         string key = rejection.PlayerMessageKey;
         string[] arguments = rejection.PlayerMessageArguments;
+        if (key == ProtocolPacketCodec.ModDetailsKey && arguments.Length == 1)
+            return ModMismatchDetails.Format(arguments[0], PluginManifestScanner.InstalledVersion, PlayerLocalizer.Text);
         if (key == "sm_mod_mismatch" && arguments.Length == 3)
         {
             StringBuilder text = new(PlayerLocalizer.Text("sm_mod_mismatch"));
@@ -77,7 +79,8 @@ internal static class PlayerConnectionMessages
 internal static class ConnectionErrorPanelPresentation
 {
     internal const float PreferredPanelWidth = 675f;
-    internal const float VerticalChromeHeight = 140f;
+    internal const float DetailedPanelWidth = 800f;
+    internal const float VerticalChromeHeight = 120f;
     internal const float ScreenMargin = 40f;
     internal const float MinimumFontSize = 15f;
     internal const float MaximumFontSize = 25f;
@@ -190,11 +193,17 @@ internal static class ConnectionErrorPanelPresentation
         internal int MaxVisibleLines { get; }
         internal bool UseMaxVisibleDescender { get; }
         internal Vector2 AvailableSize { get; set; }
-        internal int PageCount { get; set; } = 1;
-        internal GameObject? Pager { get; set; }
-        internal Button? Previous { get; set; }
-        internal Button? Next { get; set; }
-        internal TMP_Text? PageLabel { get; set; }
+        internal bool Detailed { get; set; }
+        internal float Scale { get; set; }
+        internal GameObject? Controls { get; set; }
+        internal RectTransform Viewport { get; set; } = null!;
+        internal Scrollbar? Bar { get; set; }
+        internal RectTransform Track { get; set; } = null!;
+        internal RectTransform Thumb { get; set; } = null!;
+        internal int Line { get; set; }
+        internal int LastLine { get; set; }
+        internal int FirstCharacter { get; set; }
+        internal float WheelRemainder;
     }
 
     private static LayoutState? _activeLayout;
@@ -219,8 +228,16 @@ internal static class ConnectionErrorPanelPresentation
             : desired;
     }
 
-    internal static int CalculatePageNumber(int current, int delta, int pageCount) =>
-        (int)Math.Max(1L, Math.Min(Math.Max(1, pageCount), (long)current + delta));
+    // Stop at the first rendered line that exposes the end of the message.
+    // Snapping only to real TMP lines also handles wrapping, blank lines and mixed fonts.
+    internal static int LastTopLine(TMP_LineInfo[] lines, int count, float height)
+    {
+        if (count < 2) return 0;
+        float bottom = lines[count - 1].descender;
+        int line = count - 1;
+        while (line > 0 && lines[line - 1].ascender - bottom <= height) --line;
+        return line;
+    }
 
     internal static void BeforeShow(FejdStartup startup) => RestoreActiveLayout();
 
@@ -251,7 +268,7 @@ internal static class ConnectionErrorPanelPresentation
             text.fontSizeMax = MaximumFontSize;
             text.fontSize = MaximumFontSize;
             text.textWrappingMode = TextWrappingModes.Normal;
-            text.overflowMode = TextOverflowModes.Page;
+            text.overflowMode = TextOverflowModes.Overflow;
             text.richText = false;
             text.margin = Vector4.zero;
             text.alignment = TextAlignmentOptions.TopLeft;
@@ -261,6 +278,7 @@ internal static class ConnectionErrorPanelPresentation
             text.maxVisibleLines = int.MaxValue;
             text.useMaxVisibleDescender = false;
             text.pageToDisplay = 1;
+            layout.Detailed = detail.Length > 180 || detail.IndexOf('\n') != detail.LastIndexOf('\n');
             layout.AppliedText = ComposeMessage(layout.BaseText, detail);
             text.text = layout.AppliedText;
             Reflow(layout);
@@ -278,21 +296,14 @@ internal static class ConnectionErrorPanelPresentation
     private static void Reflow(LayoutState layout)
     {
         TMP_Text text = layout.Text;
-        int previousCharacter = 0;
-        if (text.textInfo.pageCount > 0)
-        {
-            int oldPage = Mathf.Clamp(text.pageToDisplay - 1, 0, text.textInfo.pageCount - 1);
-            previousCharacter = text.textInfo.pageInfo[oldPage].firstCharacterIndex;
-        }
-
         Vector2 available = GetAvailableSize(layout);
         layout.AvailableSize = available;
-        float width = Mathf.Min(Mathf.Max(layout.BackgroundSize.x, PreferredPanelWidth), available.x);
-        float padding = Mathf.Min(24f, width * 0.05f);
+        layout.Scale = CanvasScale(text);
+        float targetWidth = layout.Detailed ? DetailedPanelWidth : PreferredPanelWidth;
+        float width = Mathf.Min(Mathf.Max(layout.BackgroundSize.x, targetWidth), available.x);
+        float padding = Mathf.Min(layout.Detailed ? 32f : 24f, width * 0.07f);
         float textWidth = Mathf.Max(1f, width - padding * 2f);
         text.fontSize = MaximumFontSize;
-        // Reserve at least one complete line. TMP Page can discard text if even
-        // the first glyph cannot fit vertically (e.g. a very small resized window).
         float lineHeight = text.GetPreferredValues("Ag", textWidth, float.PositiveInfinity).y + 4f;
         if (lineHeight > available.y * 0.5f)
         {
@@ -301,21 +312,15 @@ internal static class ConnectionErrorPanelPresentation
         }
         float chrome = Mathf.Min(VerticalChromeHeight, Mathf.Max(0f, available.y - lineHeight));
         float controlScale = chrome / VerticalChromeHeight;
-        Vector2 preferred = text.GetPreferredValues(layout.AppliedText, textWidth, float.PositiveInfinity);
-        float height = CalculatePanelHeight(layout.BackgroundSize.y, preferred.y + 4f, available.y);
+        float contentHeight = text.GetPreferredValues(layout.AppliedText, textWidth, float.PositiveInfinity).y + 4f;
+        float height = CalculatePanelHeight(layout.BackgroundSize.y, contentHeight, available.y);
         SetCenteredRect(layout.Background, width, height);
 
-        // Resize the actual text rectangle, not just the decorative background.
+        if (layout.Controls == null) CreateViewport(layout);
+        layout.Viewport.offsetMin = new Vector2(padding, 96f * controlScale);
+        layout.Viewport.offsetMax = new Vector2(-padding, -24f * controlScale);
         RectTransform body = text.rectTransform;
-        body.SetParent(layout.Background, false);
-        body.anchoredPosition3D = Vector3.zero;
-        body.localScale = Vector3.one;
-        body.localRotation = Quaternion.identity;
-        body.anchorMin = Vector2.zero;
-        body.anchorMax = Vector2.one;
-        body.pivot = new Vector2(0.5f, 0.5f);
-        body.offsetMin = new Vector2(padding, 116f * controlScale);
-        body.offsetMax = new Vector2(-padding, -24f * controlScale);
+        body.sizeDelta = new Vector2(0f, contentHeight);
 
         layout.OkButton.SetParent(layout.Background, false);
         float okWidth = Mathf.Min(Mathf.Max(100f, layout.OkButtonSize.x), width - padding * 2f);
@@ -323,28 +328,29 @@ internal static class ConnectionErrorPanelPresentation
         SetBottomRect(layout.OkButton, new Vector2(okWidth, okHeight),
             new Vector2(0f, 40f * controlScale), controlScale);
 
-        // First render page 1: TMP must build its pageInfo array before selecting
-        // a later page (the array grows dynamically, including beyond 32 pages).
-        text.pageToDisplay = 1;
         layout.Background.ForceUpdateRectTransforms();
+        text.maxVisibleLines = int.MaxValue;
         text.ForceMeshUpdate(false, false);
-        layout.PageCount = Mathf.Max(1, text.textInfo.pageCount);
-        if (layout.PageCount > 1 && layout.Pager == null) CreatePager(layout);
-        if (layout.Pager != null)
+        TMP_TextInfo info = text.textInfo;
+        float visible = layout.Viewport.rect.height;
+        layout.LastLine = LastTopLine(info.lineInfo, info.lineCount, visible - 4f);
+        if (layout.LastLine > 0 && layout.Bar == null) CreateScrollbar(layout);
+        if (layout.Bar != null)
         {
-            layout.Pager.SetActive(layout.PageCount > 1);
-            SetBottomRect((RectTransform)layout.Pager.transform,
-                new Vector2(240f, 32f), new Vector2(0f, 88f * controlScale),
-                Mathf.Min(controlScale, textWidth / 240f));
+            layout.Bar.gameObject.SetActive(layout.LastLine > 0);
+            RectTransform hit = (RectTransform)layout.Bar.transform;
+            hit.offsetMin = new Vector2(-padding * 0.5f - 8f, layout.Viewport.offsetMin.y);
+            hit.offsetMax = new Vector2(-padding * 0.5f + 8f, layout.Viewport.offsetMax.y);
+            layout.Track.sizeDelta = layout.Thumb.sizeDelta = new Vector2(2f / layout.Scale, 0f);
+            layout.Bar.size = Mathf.Clamp(visible / contentHeight, Mathf.Min(0.5f, 18f / visible), 0.99f);
         }
-        int page = 1;
-        for (int index = 0; index < text.textInfo.pageCount; ++index)
-        {
-            if (text.textInfo.pageInfo[index].firstCharacterIndex > previousCharacter) break;
-            page = index + 1;
-        }
-        ChangePage(layout, page - 1);
+        int line = 0;
+        while (line < layout.LastLine && info.lineInfo[line + 1].firstCharacterIndex <= layout.FirstCharacter) ++line;
+        ScrollTo(layout, line);
     }
+
+    private static float CanvasScale(TMP_Text text) =>
+        text.canvas == null ? 1f : Mathf.Max(0.01f, text.canvas.scaleFactor);
 
     private static void SetCenteredRect(RectTransform rect, float width, float height)
     {
@@ -365,83 +371,98 @@ internal static class ConnectionErrorPanelPresentation
         rect.sizeDelta = size;
     }
 
-    private static void CreatePager(LayoutState layout)
+    private static void CreateViewport(LayoutState layout)
     {
-        // Do not clone ButtonOk: cloned persistent click listeners can dismiss
-        // the modal when the user meant to turn a page.
-        GameObject pager = new("ServerManagerNoticePages", typeof(RectTransform));
-        layout.Pager = pager;
-        pager.transform.SetParent(layout.Background, false);
-        Button? template = layout.OkButton.GetComponent<Button>();
-        layout.Previous = CreatePageButton(layout, template, "<", -90f, -1);
-        layout.Next = CreatePageButton(layout, template, ">", 90f, 1);
-        layout.PageLabel = CreatePageLabel(layout, pager.transform, string.Empty);
-        SetCenteredRect(layout.PageLabel.rectTransform, 110f, 32f);
+        GameObject controls = new("ServerManagerNotice", typeof(RectTransform));
+        layout.Controls = controls;
+        RectTransform root = (RectTransform)controls.transform;
+        root.SetParent(layout.Background, false);
+        root.anchorMin = Vector2.zero;
+        root.anchorMax = Vector2.one;
+        root.offsetMin = root.offsetMax = Vector2.zero;
+
+        GameObject viewport = new("TextViewport", typeof(RectTransform), typeof(RectMask2D));
+        layout.Viewport = (RectTransform)viewport.transform;
+        layout.Viewport.SetParent(root, false);
+        layout.Viewport.anchorMin = Vector2.zero;
+        layout.Viewport.anchorMax = Vector2.one;
+
+        RectTransform body = layout.Text.rectTransform;
+        body.SetParent(layout.Viewport, false);
+        body.anchoredPosition3D = Vector3.zero;
+        body.localScale = Vector3.one;
+        body.localRotation = Quaternion.identity;
+        body.anchorMin = Vector2.up;
+        body.anchorMax = Vector2.one;
+        body.pivot = new Vector2(0.5f, 1f);
     }
 
-    private static Button CreatePageButton(LayoutState layout, Button? template, string label, float x, int delta)
+    private static RectTransform CreateStripe(Transform parent, Color color)
     {
-        GameObject target = new("Page" + (delta < 0 ? "Previous" : "Next"),
-            typeof(RectTransform), typeof(Image), typeof(Button));
-        target.transform.SetParent(layout.Pager!.transform, false);
-        SetCenteredRect((RectTransform)target.transform, 60f, 32f);
-        ((RectTransform)target.transform).anchoredPosition = new Vector2(x, 0f);
-        Image image = target.GetComponent<Image>();
-        Image? source = layout.OkButton.GetComponent<Image>();
-        if (source != null)
-        {
-            image.sprite = source.sprite;
-            image.type = source.type;
-            image.color = source.color;
-            image.material = source.material;
-            image.pixelsPerUnitMultiplier = source.pixelsPerUnitMultiplier;
-        }
-        Button button = target.GetComponent<Button>();
-        button.targetGraphic = image;
-        if (template != null)
-        {
-            button.colors = template.colors;
-            button.transition = template.transition;
-            button.spriteState = template.spriteState;
-        }
-        button.onClick = new Button.ButtonClickedEvent();
-        button.onClick.AddListener(() => ChangePage(layout, delta));
-        TMP_Text caption = CreatePageLabel(layout, target.transform, label);
-        SetCenteredRect(caption.rectTransform, 56f, 30f);
-        return button;
+        GameObject stripe = new("Stripe", typeof(RectTransform), typeof(Image));
+        RectTransform rect = (RectTransform)stripe.transform;
+        rect.SetParent(parent, false);
+        rect.anchorMin = new Vector2(0.5f, 0f);
+        rect.anchorMax = new Vector2(0.5f, 1f);
+        Image image = stripe.GetComponent<Image>();
+        image.color = color;
+        image.raycastTarget = false;
+        return rect;
     }
 
-    private static TMP_Text CreatePageLabel(LayoutState layout, Transform parent, string value)
+    private static void CreateScrollbar(LayoutState layout)
     {
-        GameObject target = new("PageLabel", typeof(RectTransform));
-        // Set the vanilla font before TMP Awake, even when the pager is visible.
-        target.SetActive(false);
-        target.transform.SetParent(parent, false);
-        TMP_Text label = target.AddComponent<TextMeshProUGUI>();
-        TMP_Text source = layout.OkButton.GetComponentInChildren<TMP_Text>(true) ?? layout.Text;
-        label.font = source.font;
-        label.fontSharedMaterial = source.fontSharedMaterial;
-        label.fontSize = 20f;
-        label.color = source.color;
-        label.richText = false;
-        label.alignment = TextAlignmentOptions.Center;
-        label.textWrappingMode = TextWrappingModes.NoWrap;
-        label.overflowMode = TextOverflowModes.Overflow;
-        label.raycastTarget = false;
-        label.text = value;
-        target.SetActive(true);
-        return label;
+        // The transparent hit area and draggable handle stay wide even though
+        // the two visible stripes are only two screen pixels across.
+        GameObject hit = new("ScrollHitArea", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+        RectTransform rect = (RectTransform)hit.transform;
+        rect.SetParent(layout.Controls!.transform, false);
+        rect.anchorMin = Vector2.right;
+        rect.anchorMax = Vector2.one;
+        hit.GetComponent<Image>().color = Color.clear;
+        layout.Track = CreateStripe(rect, new Color(1f, 0.83f, 0.51f, 0.18f));
+        RectTransform handle = (RectTransform)new GameObject("Handle", typeof(RectTransform)).transform;
+        handle.SetParent(rect, false);
+        handle.anchorMin = Vector2.zero;
+        handle.anchorMax = Vector2.one;
+        handle.offsetMin = handle.offsetMax = Vector2.zero;
+        layout.Thumb = CreateStripe(handle, new Color(1f, 0.72f, 0.27f, 1f));
+        Scrollbar bar = hit.GetComponent<Scrollbar>();
+        layout.Bar = bar;
+        bar.navigation = new Navigation { mode = Navigation.Mode.None };
+        bar.transition = Selectable.Transition.None;
+        bar.direction = Scrollbar.Direction.TopToBottom;
+        bar.handleRect = handle;
+        bar.onValueChanged.AddListener(value => ScrollTo(layout, Mathf.RoundToInt(value * layout.LastLine)));
     }
 
-    private static void ChangePage(LayoutState layout, int delta)
+    private static void ScrollTo(LayoutState layout, int line)
     {
         if (!ReferenceEquals(layout, _activeLayout) || layout.Text == null) return;
-        int page = CalculatePageNumber(layout.Text.pageToDisplay, delta, layout.PageCount);
-        layout.Text.pageToDisplay = page;
-        layout.Text.ForceMeshUpdate(false, false);
-        if (layout.PageLabel != null) layout.PageLabel.text = page + " / " + layout.PageCount;
-        if (layout.Previous != null) layout.Previous.interactable = page > 1;
-        if (layout.Next != null) layout.Next.interactable = page < layout.PageCount;
+        TMP_TextInfo info = layout.Text.textInfo;
+        layout.Line = Mathf.Clamp(line, 0, layout.LastLine);
+        layout.FirstCharacter = info.lineCount == 0 ? 0 : info.lineInfo[layout.Line].firstCharacterIndex;
+        float offset = layout.Line == 0 ? 0f : info.lineInfo[0].ascender - info.lineInfo[layout.Line].ascender;
+        layout.Text.rectTransform.anchoredPosition = new Vector2(0f, offset - 2f);
+        // Keep the next row out of the gap above OK, even with mixed font heights.
+        int end = layout.Line + 1;
+        float height = layout.Viewport.rect.height - 4f;
+        while (end < info.lineCount &&
+               info.lineInfo[layout.Line].ascender - info.lineInfo[end].descender <= height)
+            ++end;
+        layout.Text.maxVisibleLines = end < info.lineCount ? end : int.MaxValue;
+        if (layout.Bar != null && layout.LastLine > 0)
+            layout.Bar.SetValueWithoutNotify((float)layout.Line / layout.LastLine);
+    }
+
+    // Valheim scales a normalized wheel notch by 0.15. Accumulate fractional
+    // trackpad input and preserve multiple notches received in a single frame.
+    internal static int WheelLines(float wheel, ref float remainder)
+    {
+        remainder -= wheel / 0.15f;
+        int lines = Mathf.RoundToInt(remainder);
+        remainder -= lines;
+        return lines;
     }
 
     internal static void Tick(FejdStartup startup)
@@ -456,14 +477,22 @@ internal static class ConnectionErrorPanelPresentation
         }
         try
         {
-            if ((GetAvailableSize(layout) - layout.AvailableSize).sqrMagnitude > 0.25f)
+            if ((GetAvailableSize(layout) - layout.AvailableSize).sqrMagnitude > 0.25f ||
+                !Mathf.Approximately(layout.Scale, CanvasScale(layout.Text)))
                 Reflow(layout);
-            if (layout.PageCount <= 1) return;
+            if (layout.LastLine == 0) return;
             float wheel = ZInput.GetMouseScrollWheel();
-            if (ZInput.GetKeyDown(KeyCode.PageDown, true) || ZInput.GetButtonDown("JoyRBumper") || wheel < 0f)
-                ChangePage(layout, 1);
-            else if (ZInput.GetKeyDown(KeyCode.PageUp, true) || ZInput.GetButtonDown("JoyLBumper") || wheel > 0f)
-                ChangePage(layout, -1);
+            if (wheel != 0f)
+            {
+                Canvas? canvas = layout.Text.canvas?.rootCanvas;
+                Camera? camera = canvas == null || canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+                if (RectTransformUtility.RectangleContainsScreenPoint(layout.Background, ZInput.pointerPosition, camera))
+                    ScrollTo(layout, layout.Line + WheelLines(wheel, ref layout.WheelRemainder));
+            }
+            if (ZInput.GetKeyDown(KeyCode.PageDown, true) || ZInput.GetButtonDown("JoyRBumper"))
+                ScrollTo(layout, layout.Line + Mathf.Max(1, layout.Text.textInfo.lineCount - layout.LastLine - 1));
+            else if (ZInput.GetKeyDown(KeyCode.PageUp, true) || ZInput.GetButtonDown("JoyLBumper"))
+                ScrollTo(layout, layout.Line - Mathf.Max(1, layout.Text.textInfo.lineCount - layout.LastLine - 1));
         }
         catch (Exception exception) when (!IntegrityCanonical.IsFatal(exception))
         {
@@ -493,7 +522,7 @@ internal static class ConnectionErrorPanelPresentation
         // Reduce the margin, not the viewport bound, for very small windows.
         return new Vector2(
             size.x - Mathf.Min(ScreenMargin, size.x * 0.1f),
-            size.y - Mathf.Min(ScreenMargin, size.y * 0.1f));
+            size.y * 0.7f);
     }
 
     private static bool IsFiniteNonNegative(float value) => IsFinite(value) && value >= 0f;
@@ -506,10 +535,12 @@ internal static class ConnectionErrorPanelPresentation
         if (layout == null) return;
         try
         {
-            if (layout.Pager != null)
+            // Detach the borrowed label before destroying its temporary mask.
+            layout.TextRect.Restore();
+            if (layout.Controls != null)
             {
-                layout.Pager.SetActive(false);
-                UnityEngine.Object.Destroy(layout.Pager);
+                layout.Controls.SetActive(false);
+                UnityEngine.Object.Destroy(layout.Controls);
             }
             if (layout.Text != null)
             {
@@ -534,7 +565,6 @@ internal static class ConnectionErrorPanelPresentation
                     ClientMenuBranding.TryGetLocalizationTextMeshStrings(Localization.instance, out Dictionary<TMP_Text, string> cache))
                     cache[layout.Text] = layout.LocalizationSource;
             }
-            layout.TextRect.Restore();
             layout.OkButtonRect.Restore();
             layout.BackgroundRect.Restore();
         }

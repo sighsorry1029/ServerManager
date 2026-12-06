@@ -37,6 +37,7 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
         Math.Max(1L, Stopwatch.Frequency / 2L);
     private readonly IntegrityLimits _limits;
     private readonly IntegrityPolicyStore _policyStore;
+    private readonly string _ownHash;
     private readonly ManualLogSource _log;
     private readonly string _dataRoot;
     private FileSystemWatcher? _requiredWatcher;
@@ -78,6 +79,7 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
         _requiredSourceRoot = referenceScanner.RequiredRoot;
         _optionalSourceRoot = referenceScanner.OptionalRoot;
         IntegrityManifestEntry ownEntry = BuildOwnManifestEntry();
+        _ownHash = ownEntry.FileSha256;
         _policyStore = new IntegrityPolicyStore(
             fullRoot,
             _limits,
@@ -269,9 +271,17 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
                 $"Rejected manifest from {SafePeerLabel(peerIdentity)}: {diagnostic}");
         }
 
-        string clientMessage = BuildClientRejection(snapshot, decodedManifest, diagnostics, out string[] actions);
+        // Older clients only understand the short three-action notice. Use the
+        // larger display envelope only for a matching ServerManager build.
+        bool detailed = decodedManifest?.Entries.Any(entry => entry.Kind == IntegrityModuleKind.Plugin &&
+            string.Equals(entry.PluginGuid, ServerManagerPlugin.ModGuid, StringComparison.OrdinalIgnoreCase) &&
+            entry.FileSha256 == _ownHash) == true;
+        var details = detailed ? new ModMismatchDetails() : null;
+        string clientMessage = BuildClientRejection(snapshot, decodedManifest, diagnostics, out string[] actions, details);
+        string? payload = details?.Encode();
         return ManifestValidationDecision.Reject(clientMessage)
-            .WithPlayerMessage("sm_mod_mismatch", actions)
+            .WithPlayerMessage(payload == null ? "sm_mod_mismatch" : ProtocolPacketCodec.ModDetailsKey,
+                payload == null ? actions : new[] { payload })
             .WithConnectionAudit("mod_policy",
                 diagnostics.FirstOrDefault()?.Code ?? "manifest_rejected",
                 BuildRejectionAuditDetail(snapshot, decodedManifest, diagnostics),
@@ -342,7 +352,7 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
         IntegrityPolicySnapshot snapshot,
         IntegrityManifest? manifest,
         IEnumerable<IntegrityDiagnostic> diagnostics,
-        out string[] actions)
+        out string[] actions, ModMismatchDetails? details = null)
     {
         if (snapshot == null)
         {
@@ -352,60 +362,34 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
         List<IntegrityDiagnostic> diagnosticList = diagnostics?
             .Where(item => item != null)
             .ToList() ?? new List<IntegrityDiagnostic>();
-        Dictionary<string, IntegrityManifestEntry> manifestEntries =
-            manifest?.Entries.ToDictionary(
-                item => item.IdentityKey,
-                item => item,
-                StringComparer.Ordinal) ??
-            new Dictionary<string, IntegrityManifestEntry>(StringComparer.Ordinal);
+        var indices = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (manifest != null)
+            for (int i = 0; i < manifest.Entries.Count; ++i)
+                indices.Add(manifest.Entries[i].IdentityKey, i);
 
-        List<string> install = new();
-        List<string> remove = new();
-        List<string> update = new();
-        HashSet<string> installGuids = new(StringComparer.Ordinal);
-        HashSet<string> removeGuids = new(StringComparer.Ordinal);
-        HashSet<string> updateGuids = new(StringComparer.Ordinal);
-
+        List<string> install = new(), remove = new(), update = new();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (IntegrityDiagnostic diagnostic in diagnosticList)
         {
-            switch (diagnostic.Code)
+            char action = diagnostic.Code switch
             {
-                case IntegrityDiagnosticCodes.RequiredPluginMissing:
-                case IntegrityDiagnosticCodes.RequiredPatcherMissing:
-                    AddClientPluginLabel(
-                        install,
-                        installGuids,
-                        diagnostic.PluginGuid,
-                        diagnostic.Kind,
-                        snapshot,
-                        manifestEntries,
-                        preferPolicyName: true);
-                    break;
-
-                case IntegrityDiagnosticCodes.UnlistedPluginPresent:
-                case IntegrityDiagnosticCodes.UnlistedPatcherPresent:
-                    AddClientPluginLabel(
-                        remove,
-                        removeGuids,
-                        diagnostic.PluginGuid,
-                        diagnostic.Kind,
-                        snapshot,
-                        manifestEntries,
-                        preferPolicyName: false);
-                    break;
-
-                case IntegrityDiagnosticCodes.HashNotAllowed:
-                case IntegrityDiagnosticCodes.PatcherHashNotAllowed:
-                    AddClientPluginLabel(
-                        update,
-                        updateGuids,
-                        diagnostic.PluginGuid,
-                        diagnostic.Kind,
-                        snapshot,
-                        manifestEntries,
-                        preferPolicyName: true);
-                    break;
-            }
+                IntegrityDiagnosticCodes.RequiredPluginMissing or IntegrityDiagnosticCodes.RequiredPatcherMissing => 'I',
+                IntegrityDiagnosticCodes.UnlistedPluginPresent or IntegrityDiagnosticCodes.UnlistedPatcherPresent => 'R',
+                IntegrityDiagnosticCodes.HashNotAllowed or IntegrityDiagnosticCodes.PatcherHashNotAllowed => 'U',
+                _ => '\0'
+            };
+            if (action == '\0') continue;
+            string guid = diagnostic.PluginGuid ?? string.Empty;
+            string identity = IntegrityCanonical.GetIdentityKey(diagnostic.Kind, guid);
+            if (!seen.Add(identity)) continue;
+            int index = indices.TryGetValue(identity, out int found) ? found : -1;
+            string? reported = index < 0 ? null : manifest!.Entries[index].Name;
+            snapshot.TryGetRule(guid, diagnostic.Kind, out IntegrityPolicyRule rule);
+            string? name = action == 'R' ? reported ?? rule?.DisplayName : rule?.DisplayName ?? reported;
+            string label = (diagnostic.Kind == IntegrityModuleKind.Patcher ? "[Patcher] " : "") +
+                MakeClientSafePluginLabel(name);
+            (action == 'I' ? install : action == 'R' ? remove : update).Add(label);
+            details?.Add(action, index, label, rule?.AllowedVersions);
         }
 
         StringBuilder message = new("Server mod check failed.");
@@ -441,42 +425,6 @@ internal sealed class ServerIntegrityService : IManifestValidator, IDisposable
         }
 
         return TruncateUtf8(message.ToString(), MaximumClientRejectionUtf8Bytes);
-    }
-
-    private static void AddClientPluginLabel(
-        ICollection<string> destination,
-        ISet<string> seenGuids,
-        string pluginGuid,
-        IntegrityModuleKind kind,
-        IntegrityPolicySnapshot snapshot,
-        IReadOnlyDictionary<string, IntegrityManifestEntry> manifestEntries,
-        bool preferPolicyName)
-    {
-        string canonicalGuid = pluginGuid ?? string.Empty;
-        string identityKey = IntegrityCanonical.GetIdentityKey(kind, canonicalGuid);
-        if (!seenGuids.Add(identityKey))
-        {
-            return;
-        }
-
-        IntegrityPolicyRule policyRule;
-        IntegrityManifestEntry manifestEntry;
-        string? label = null;
-        if (preferPolicyName &&
-            snapshot.TryGetRule(canonicalGuid, kind, out policyRule))
-        {
-            label = policyRule.DisplayName;
-        }
-        else if (manifestEntries.TryGetValue(identityKey, out manifestEntry))
-        {
-            label = manifestEntry.Name;
-        }
-        else if (snapshot.TryGetRule(canonicalGuid, kind, out policyRule))
-        {
-            label = policyRule.DisplayName;
-        }
-
-        destination.Add((kind == IntegrityModuleKind.Patcher ? "[Patcher] " : "") + MakeClientSafePluginLabel(label));
     }
 
     private static string MakeClientSafePluginLabel(string? value)

@@ -71,7 +71,7 @@ namespace ServerManager
                         Encoding.UTF8.GetBytes(assemblyName + "\n" + type.FullName)));
                 string name = patchers.Count == 1 ? assemblyName : assemblyName + " / " + type.FullName;
                 records.Add(new PatcherMetadataRecord(
-                    new IntegrityManifestEntry(id, name, sha256, limits, IntegrityModuleKind.Patcher), version,
+                    new IntegrityManifestEntry(id, name, sha256, limits, IntegrityModuleKind.Patcher, version),
                     assemblyName + " / " + type.FullName));
             }
             return records;
@@ -302,15 +302,14 @@ namespace ServerManager
 
     internal sealed class PatcherMetadataRecord
     {
-        internal PatcherMetadataRecord(IntegrityManifestEntry entry, string version, string policyKey)
+        internal PatcherMetadataRecord(IntegrityManifestEntry entry, string policyKey)
         {
             PolicyKey = policyKey;
             Entry = entry;
-            Version = version;
         }
         internal IntegrityManifestEntry Entry { get; }
         internal string PolicyKey { get; }
-        internal string Version { get; }
+        internal string Version => Entry.LocalVersion;
     }
 
     internal sealed class InstalledPatcherScanResult

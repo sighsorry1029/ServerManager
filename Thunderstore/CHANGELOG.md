@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1
+
+- When a mod check fails, the connection screen now groups mods by what to install, remove, or replace. It shows accepted and installed versions when available and flags DLLs that differ despite matching version numbers.
+- Long messages use a wider panel with a slim scrollbar. Scroll one line at a time with the mouse wheel or drag the scrollbar. The OK button stays visible.
+- Install the same ServerManager build on the server and clients for detailed messages. Other builds receive the shorter notice. DLL hash checks are unchanged.
+
 ## 1.3.0
 
 - ServerManager now always registers installed server plugins and preloader patchers in `required.yml`. New `ServerManager.yml` files no longer include `autoRequireServerMods`.

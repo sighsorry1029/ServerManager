@@ -413,9 +413,7 @@ namespace ServerManager
                                         return;
                                     }
 
-                                    fileRecords.Add(new ReferencePluginPolicyRecord(
-                                        file.Requirement, entry,
-                                        attribute.ConstructorArguments[2].Value as string ?? string.Empty));
+                                    fileRecords.Add(new ReferencePluginPolicyRecord(file.Requirement, entry));
                                 }
                             }
 
@@ -435,7 +433,7 @@ namespace ServerManager
                                     return;
                                 }
                                 fileRecords.Add(new ReferencePluginPolicyRecord(
-                                    file.Requirement, patcher.Entry, patcher.Version));
+                                    file.Requirement, patcher.Entry));
                             }
 
                             if (fileRecords.Count == 0)
@@ -588,7 +586,9 @@ namespace ServerManager
                     guid ?? string.Empty,
                     name ?? string.Empty,
                     sha256,
-                    _limits);
+                    _limits,
+                    IntegrityModuleKind.Plugin,
+                    attribute.ConstructorArguments[2].Value as string ?? string.Empty);
             }
             catch (ArgumentException exception)
             {
@@ -685,20 +685,15 @@ namespace ServerManager
     {
         internal ReferencePluginPolicyRecord(
             IntegrityRequirement requirement,
-            IntegrityManifestEntry entry,
-            string version = "")
+            IntegrityManifestEntry entry)
         {
             Requirement = requirement;
             Entry = entry ?? throw new ArgumentNullException(nameof(entry));
-            Version = version;
         }
 
         internal IntegrityRequirement Requirement { get; }
 
         internal IntegrityManifestEntry Entry { get; }
-
-        // Kept separately so reference metadata cannot change admission payloads.
-        internal string Version { get; }
 
     }
 

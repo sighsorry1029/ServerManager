@@ -53,7 +53,7 @@ internal sealed class AutomaticRequiredPolicy : IAutomaticRequiredPolicy
             result["plugins"].Add(entry.PluginGuid, new(IntegrityRequirement.Required, entry));
         foreach (var patcher in patchers.Records)
             result["patchers"].Add(patcher.PolicyKey,
-                new(IntegrityRequirement.Required, patcher.Entry, patcher.Version));
+                new(IntegrityRequirement.Required, patcher.Entry));
         return result;
     }
 
