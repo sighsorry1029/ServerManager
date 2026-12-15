@@ -103,6 +103,8 @@ namespace ServerManager
             _semanticValidator = semanticValidator ??
                 throw new ArgumentNullException(nameof(semanticValidator));
             _options.Validate();
+            _repository.ConnectingSlots = ConnectingSlots;
+            _repository.PendingPersistence = IsPendingPersistence;
         }
 
         // Called on the server main thread after complete settings validation.
@@ -119,6 +121,7 @@ namespace ServerManager
             {
                 ThrowIfDisposed();
                 ThrowIfCheckpointDiskBusy();
+                _repository.ConfigureActivity(settings, _storageKeyProvider);
                 _repository.ApplyServerSettings(settings, incoming);
                 if (_semanticValidator is CharacterSemanticRevisionValidator validator)
                     validator.ApplyEvaluator(stored);
@@ -164,9 +167,98 @@ namespace ServerManager
                 foreach (CharacterSession session in _serverSessions.Values)
                     AddAdminSessionRecord(records, session);
                 if (_localHostSession != null) AddAdminSessionRecord(records, _localHostSession);
+                if (_repository.Activity is CharacterActivityStore activity)
+                {
+                    foreach (var pair in records)
+                    {
+                        var record = pair.Value;
+                        record.ActivityEnabled = true;
+                        record.LastSeenUtc = activity.Find(pair.Key, record.PlayerId)?.LastSeen;
+                        record.Archived = !record.IsOnline && record.Snapshot.HasPlayerData &&
+                            activity.IsArchived(pair.Key, record.PlayerId) && !IsPendingPersistence(pair.Key);
+                    }
+                }
                 List<CharacterAdminRecord> result = new List<CharacterAdminRecord>(records.Values);
                 result.Sort((left, right) => string.CompareOrdinal(left.AccountId + "\0" + left.CharacterName, right.AccountId + "\0" + right.CharacterName));
                 return result.ToArray();
+            }
+        }
+
+        // Admission, activity writes and admin changes share the checkpoint gate.
+        // Never rely on an optional player log or on the client clock.
+        internal void MarkCharacterReady(CharacterSession session)
+        {
+            lock (_checkpointCommitGate)
+            {
+                if (session.ActivityReady || session.BackupOnly || session.PendingInitialCommit ||
+                    session.IsClosed || !_activeStorageLeases.TryGetValue(session.StorageKey, out Guid lease) ||
+                    lease != session.SessionId) return;
+                session.ActivityReady = true;
+                RecordCharacterActivity(session);
+            }
+        }
+
+        private void RecordCharacterActivity(CharacterSession session)
+        {
+            try { _repository.Activity?.Update(session.StorageKey, session.PlayerId, seen: true, archived: false); }
+            catch (Exception ex) when (!IntegrityCanonical.IsFatal(ex)) { _repository.SuspendActivity(ex); }
+        }
+
+        private bool IsPendingPersistence(string key)
+        {
+            if (_unconfirmedAdminRestores.Contains(key)) return true;
+            lock (_liveSnapshotGate)
+            {
+                foreach (var batch in _registeredCheckpoints.Values)
+                    if (batch.ContainsKey(key)) return true;
+                return _liveSnapshots.TryGetValue(key, out var live) &&
+                    live.LatestEnvelope.Revision != live.DurableEnvelope.Revision;
+            }
+        }
+
+        private HashSet<string> ConnectingSlots(string accountId)
+        {
+            var keys = new HashSet<string>(CharacterStorageLayout.StorageKeyComparer);
+            string prefix = "Steam_" + accountId.Substring(CharacterSteamIdentity.AccountPrefix.Length) + "_";
+            foreach (string key in _activeStorageLeases.Keys)
+                if (key.StartsWith(prefix, StringComparison.Ordinal)) keys.Add(key);
+            return keys;
+        }
+
+        internal Events.ServerManagerCommandResult SetCharacterArchived(CharacterAdminRecord record, bool archive)
+        {
+            lock (_checkpointCommitGate)
+            {
+                ThrowIfDisposed();
+                var activity = _repository.Activity;
+                if (activity == null)
+                    return CharacterAdminActions.Result(false, "archive_disabled",
+                        "Enable server characters and inactiveCharacterDays first. Check the server log if already enabled.");
+                var identity = new CharacterIdentity(record.AccountId, record.CharacterName);
+                string key = _storageKeyProvider.DeriveStorageKey(identity);
+                if (_activeStorageLeases.ContainsKey(key) || HasPendingCheckpointWrite || IsPendingPersistence(key))
+                    return CharacterAdminActions.Result(false, "character_busy",
+                        "Wait for logout and a completed character checkpoint before changing this slot.");
+                try
+                {
+                    var stored = _repository.Load(identity, key, cleanupCompletedPending: false);
+                    if (stored == null || stored.Envelope.RequiresFreshLocalCharacter ||
+                        !record.Snapshot.HasPlayerData ||
+                        _profileCodec.ValidateStoredIdentityHeader(identity, stored.Envelope.PayloadUnsafe) != record.PlayerId)
+                        return CharacterAdminActions.Result(false, "character_unavailable", "A matching, established server character is required.");
+                    if (activity.IsArchived(key, record.PlayerId) == archive)
+                        return CharacterAdminActions.Result(false, "unchanged", archive ? "Already archived." : "Already active.");
+                    if (!archive && _repository.CountProfilesForAccount(identity.AccountId) >= _options.MaxCharactersPerAccount)
+                        return CharacterAdminActions.Result(false, "profile_limit", "No free character slot. Archive another character first.");
+                    activity.Update(key, record.PlayerId, seen: false, archived: archive);
+                    return CharacterAdminActions.Result(true, archive ? "character_archived" : "character_reactivated",
+                        (archive ? "Archived " : "Reactivated ") + record.AccountId + "/" + record.CharacterName +
+                        ". Character files and backups were not changed.");
+                }
+                catch (Exception ex) when (!IntegrityCanonical.IsFatal(ex))
+                {
+                    return CharacterAdminActions.Result(false, "archive_failed", ex.Message);
+                }
             }
         }
 
@@ -594,9 +686,7 @@ namespace ServerManager
             HashSet<string> accountKeys = new HashSet<string>(CharacterStorageLayout.StorageKeyComparer);
             void Inspect(CharacterIdentity owner, string key, long ownedPlayerId)
             {
-                if (!CharacterStorageLayout.StorageKeyComparer.Equals(key, storageKey) && ownedPlayerId == playerId)
-                    throw new CharacterProtocolException("The local PlayerProfile ID already belongs to another server character.")
-                        .WithPlayerMessage("sm_character_local_mismatch");
+                CheckPlayerIdReservation(storageKey, playerId, key, ownedPlayerId);
                 if (string.Equals(owner.AccountId, identity.AccountId, StringComparison.Ordinal)) accountKeys.Add(key);
             }
             VisitProfileOwners(Inspect);
@@ -604,6 +694,13 @@ namespace ServerManager
                 !_repository.HasCharacterCreationQuotaExemption(identity))
                 throw new CharacterStorageException("The account has reached the server character profile quota, including connecting characters.")
                     .WithPlayerMessage("sm_character_profile_limit", _options.MaxCharactersPerAccount.ToString(CultureInfo.InvariantCulture));
+        }
+
+        private static void CheckPlayerIdReservation(string storageKey, long playerId, string key, long ownedPlayerId)
+        {
+            if (!CharacterStorageLayout.StorageKeyComparer.Equals(key, storageKey) && ownedPlayerId == playerId)
+                throw new CharacterProtocolException("The local PlayerProfile ID already belongs to another server character.")
+                    .WithPlayerMessage("sm_character_local_mismatch");
         }
 
         // Use the same account-directory and profile-header evidence as backup admission.
@@ -765,11 +862,29 @@ namespace ServerManager
                     playerId = validatedStored.PlayerId;
                     pendingInitialCommit = prepared.PendingInitialCommit;
                     if (pendingInitialCommit && !_preparedBackupCaptures.IsEmpty)
-                        ValidateCaptureReservations(identity, storageKey, playerId);
+                    {
+                        // A backup-mode handshake can outlive a settings reload.
+                        // With archiving enabled, CountOccupiedSlots already includes
+                        // connecting profiles, but every archived ID is still owned.
+                        if (_repository.Activity == null) ValidateCaptureReservations(identity, storageKey, playerId);
+                        else VisitProfileOwners((_, key, id) => CheckPlayerIdReservation(storageKey, playerId, key, id));
+                    }
                     if (!pendingInitialCommit)
                     {
                         seedDurableLive = true;
                     }
+                }
+
+                // Check before seeding RAM. An aborted connection may already
+                // have seeded a clean snapshot, which must pass this gate too.
+                if (!pendingInitialCommit && !storedEnvelope.RequiresFreshLocalCharacter &&
+                    _repository.Activity?.IsArchived(storageKey, playerId) == true &&
+                    !_repository.HasCharacterCreationQuotaExemption(identity))
+                {
+                    ThrowIfCheckpointDiskBusy();
+                    if (_repository.CountOccupiedSlots(identity.AccountId, storageKey, false) >= _options.MaxCharactersPerAccount)
+                        throw new CharacterStorageException("No free character slot for reactivation.")
+                            .WithPlayerMessage("sm_character_inactive_limit", _options.MaxCharactersPerAccount.ToString(CultureInfo.InvariantCulture));
                 }
 
                 IReadOnlyList<string> semanticObservations =
@@ -1854,13 +1969,11 @@ namespace ServerManager
                 return;
             }
 
-            CharacterSession session;
-            if (!_serverSessions.TryRemove(rpc, out session))
+            lock (_checkpointCommitGate)
             {
-                return;
+                if (_serverSessions.TryRemove(rpc, out CharacterSession session))
+                    CloseSessionCore(session);
             }
-
-            CloseSessionCore(session);
         }
 
         internal void CloseLocalHostSession(Guid sessionId)
@@ -1881,6 +1994,7 @@ namespace ServerManager
 
         private void CloseSessionCore(CharacterSession session)
         {
+            if (session.ActivityReady) RecordCharacterActivity(session);
             lock (session.SaveLock)
             {
                 session.MarkClosed();

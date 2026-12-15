@@ -77,6 +77,8 @@ internal static class ServerCommands
         new("characterinfo", "character info", "<target>", true),
         new("characterbackups", "character backups", "<target> [page]", true),
         new("characterrestore", "character restore", "<target> <backupId>", true),
+        new("characterarchive", "character archive", "<target>", true),
+        new("characterreactivate", "character reactivate", "<target>", true),
         new("giveitem", "item give", "<target> <prefab> <amount> [quality] [dataId] [notify=true|false]", true),
         new("graverecall", "graverecall", "<steamid|name> <player>"),
         new("teleport", "teleport", "<target> (<x> <y> <z> | to <player>)", true),
@@ -532,7 +534,7 @@ internal static class ServerCommands
             case "event": return (a.Length == 2 && a[1] == "stop") ||
                 (a.Length == 6 && a[1] == "start" && ValidToken(a[2]) && Coordinates(a, 3));
             case "character": return (a.Length == 2 && a[1] == "list") ||
-                (a.Length == 3 && a[1] == "info" && ValidTarget(a[2])) ||
+                (a.Length == 3 && (a[1] == "info" || a[1] == "archive" || a[1] == "reactivate") && ValidTarget(a[2])) ||
                 ((a.Length == 3 || a.Length == 4) && a[1] == "backups" && ValidTarget(a[2]) &&
                     (a.Length == 3 || Integer(a[3], 1, 1000))) ||
                 (a.Length == 4 && a[1] == "restore" && ValidTarget(a[2]) && IsBackupId(a[3]));

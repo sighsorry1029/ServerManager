@@ -260,7 +260,7 @@ try {
     $discordCommandNames = @('status', 'players', 'announce', 'chat', 'banlist', 'adminlist',
         'adminadd', 'adminremove', 'accesslist', 'accessadd', 'accessremove', 'keylist', 'keyadd',
         'keyremove', 'eventstart', 'eventstop', 'characterlist', 'characterinfo', 'characterbackups',
-        'characterrestore', 'giveitem', 'graverecall', 'teleport', 'skillget', 'skillset', 'heal', 'damage',
+        'characterrestore', 'characterarchive', 'characterreactivate', 'giveitem', 'graverecall', 'teleport', 'skillget', 'skillset', 'heal', 'damage',
         'modsstatus', 'modsreload', 'discordstatus', 'discordtest', 'cronstatus', 'cronack', 'help', 'rcon')
     $discordOptionNames = @('grave_mode', 'player', 'steam_id', 'skill', 'x', 'y', 'z', 'announcement', 'chat',
         'key', 'event', 'page', 'backup_id', 'prefab', 'amount', 'quality', 'data_id', 'notify', 'to', 'value',
@@ -277,9 +277,9 @@ try {
     foreach ($name in $discordOptionNames) { $discordArities['sm_discord_option_' + $name] = 0 }
     foreach ($entry in $discordNoticeArities.GetEnumerator()) { $discordArities['sm_discord_' + $entry.Key] = [int]$entry.Value }
     [string[]]$discordKeys = @($english.Keys | Where-Object { $_.StartsWith('sm_discord_', [StringComparison]::Ordinal) } | Sort-Object)
-    Assert-True ($discordCommandNames.Count -eq 35 -and $discordOptionNames.Count -eq 24 -and
-        $discordArities.Count -eq 80 -and ($discordKeys -join '|') -ceq (@($discordArities.Keys | Sort-Object) -join '|')) `
-        'The real Discord resources must contain exactly 35 command descriptions, 24 option descriptions and 21 adapter notices.'
+    Assert-True ($discordCommandNames.Count -eq 37 -and $discordOptionNames.Count -eq 24 -and
+        $discordArities.Count -eq 82 -and ($discordKeys -join '|') -ceq (@($discordArities.Keys | Sort-Object) -join '|')) `
+        'The real Discord resources must contain exactly 37 command descriptions, 24 option descriptions and 21 adapter notices.'
     foreach ($discordKey in $discordKeys) {
         $arity = [int]$discordArities[$discordKey]
         [string[]]$literalValues = if ($arity -eq 1) { @('RAW_{0}_sm_discord_success_@everyone_<player>') } else { @() }
@@ -737,6 +737,10 @@ try {
         $securityRendered = $fromRejection.Invoke($null, [object[]]@($security))
         Assert-True ($securityRendered -ceq $securityExpected -and -not $securityRendered.Contains('LEAK_IF_HONORED')) 'Security rejection disclosed details or honored unrelated player-message metadata.'
     }
+    $inactive = With-PlayerMessage (New-Rejection 'CharacterTransferFailed' 'HIDDEN_TECHNICAL_DETAIL') `
+        'sm_character_inactive_limit' ([string[]]@('3'))
+    Assert-True ($fromRejection.Invoke($null, [object[]]@($inactive)) -ceq
+        (Localized 'English' 'sm_character_inactive_limit' ([string[]]@('3')))) 'Archived character rejection lost its slot count.'
     $knownArgumentRejection = With-PlayerMessage (New-Rejection 'CharacterTransferFailed' 'HIDDEN_TECHNICAL_DETAIL') `
         'sm_character_profile_limit' ([string[]]@($unsafeArgument))
     $knownMessage = $fromRejection.Invoke($null, [object[]]@($knownArgumentRejection))

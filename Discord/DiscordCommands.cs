@@ -894,6 +894,8 @@ internal sealed class DiscordCommands : IDisposable
             new("characterbackups", Player(), IntegerOption("page", "page", 1, 1000, false)),
             new("characterrestore", Player(),
                 new OptionSpec("backup_id", "backup_id", 3, true, 32, rule: "backup")),
+            new("characterarchive", Player()),
+            new("characterreactivate", Player()),
             new("giveitem", Player(), TokenOption("prefab", "prefab"),
                 IntegerOption("amount", "amount", 1, 1000), IntegerOption("quality", "quality", 1, 100, false),
                 new OptionSpec("data_id", "data_id", 3, false, 64, rule: "item_data"), Notify()),

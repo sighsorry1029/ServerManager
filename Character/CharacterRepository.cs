@@ -123,6 +123,12 @@ More details: README, character backup and restore sections.
         private readonly ValheimPlayerProfileCodec _profileCodec;
         private readonly ICharacterRevisionValidator _revisionValidator;
         private readonly Func<CharacterIdentity, bool>? _isCharacterCreationAdmin;
+        // Reuse the already validated headers once at startup. A later live enable
+        // must discover profiles created since then, not trust the startup view.
+        private Dictionary<long, string>? _startupProfiles;
+        internal CharacterActivityStore? Activity { get; private set; }
+        internal Func<string, HashSet<string>>? ConnectingSlots { get; set; }
+        internal Func<string, bool>? PendingPersistence { get; set; }
         private readonly ConcurrentDictionary<string, object> _profileLocks =
             new ConcurrentDictionary<string, object>(CharacterStorageLayout.StorageKeyComparer);
 
@@ -173,6 +179,47 @@ More details: README, character backup and restore sections.
                 validator.ApplyEvaluator(incomingEvaluator);
             _options.MaxCharactersPerAccount = settings.MaxCharactersPerAccount;
             _options.MaxBackups = settings.BackupsPerProfile;
+        }
+
+        internal void ConfigureActivity(ServerSettings settings, CharacterStorageKeyProvider keys)
+        {
+            int days = settings.LoadServerCharacterOnJoin ? settings.InactiveCharacterDays : 0;
+            try
+            {
+                if (days == 0)
+                {
+                    if ((Activity != null || _startupProfiles != null) &&
+                        File.Exists(CharacterActivityStore.FilePath(_layout.RootDirectory)))
+                        _ = new CharacterActivityStore(_layout.RootDirectory, 0, Array.Empty<KeyValuePair<long, string>>());
+                    Activity = null;
+                }
+                else if (Activity != null) Activity.Days = days;
+                else Activity = new CharacterActivityStore(_layout.RootDirectory, days,
+                    _startupProfiles ?? ReadActivityProfiles(keys));
+            }
+            catch (Exception ex) when (!IntegrityCanonical.IsFatal(ex)) { SuspendActivity(ex); }
+            finally { _startupProfiles = null; }
+        }
+
+        private Dictionary<long, string> ReadActivityProfiles(CharacterStorageKeyProvider keys)
+        {
+            var profiles = new Dictionary<long, string>();
+            int inspected = 0;
+            foreach (string directory in EnumerateAccountDirectories())
+            foreach (string path in EnumerateAccountFiles(directory))
+            {
+                CountStoredEntry(ref inspected);
+                if (!TryParsePrimaryFilename(Path.GetFileName(path), out string key)) continue;
+                RegisterStoredPlayerId(profiles, ValidateStorageKeyMapping(path, keys, key, false, false), key);
+            }
+            return profiles;
+        }
+
+        internal void SuspendActivity(Exception ex)
+        {
+            Activity = null;
+            ServerManagerPlugin.Log?.LogWarning("Character archiving paused; all profiles count toward the slot limit. " +
+                "Check character_activity.yml and disk access, then restart. " + ex.Message);
         }
 
         // No cached entitlement: prepare and final commit independently consult
@@ -282,7 +329,7 @@ More details: README, character backup and restore sections.
                     }
 
                     int existingProfileCount =
-                        CountProfilesForAccount(identity.AccountId);
+                        CountOccupiedSlots(identity.AccountId, storageKey, establishedCapture);
                     if (existingProfileCount >= _options.MaxCharactersPerAccount &&
                         !HasCharacterCreationQuotaExemption(identity))
                     {
@@ -388,7 +435,7 @@ More details: README, character backup and restore sections.
                     }
 
                     int existingProfileCount =
-                        CountProfilesForAccount(identity.AccountId);
+                        CountOccupiedSlots(identity.AccountId, storageKey, false);
                     if (existingProfileCount >= _options.MaxCharactersPerAccount &&
                         !HasCharacterCreationQuotaExemption(identity))
                     {
@@ -449,7 +496,7 @@ More details: README, character backup and restore sections.
             int inspected = 0;
             List<string> completedPendingPaths = new List<string>();
             List<string> completedTemporaryPaths = new List<string>();
-            HashSet<string> pendingStorageKeys = new HashSet<string>(CharacterStorageLayout.StorageKeyComparer);
+            var pendingStorageKeys = new Dictionary<string, long>(CharacterStorageLayout.StorageKeyComparer);
             Dictionary<long, string> primaryStorageKeyByPlayerId = new Dictionary<long, string>();
             Dictionary<string, string> canonicalStorageKeys =
                 new Dictionary<string, string>(CharacterStorageLayout.StorageKeyComparer);
@@ -470,7 +517,7 @@ More details: README, character backup and restore sections.
                                 storageKey, isBackup: false, requiresFreshLocalCharacter: pending);
                             RegisterStoredPlayerId(primaryStorageKeyByPlayerId, playerId, storageKey);
                             if (!pending) continue;
-                            pendingStorageKeys.Add(storageKey);
+                            pendingStorageKeys.Add(storageKey, playerId);
                             string finalPath = _layout.GetProfilePath(storageKey);
                             if (File.Exists(finalPath))
                             {
@@ -505,9 +552,14 @@ More details: README, character backup and restore sections.
                         }
                     }
                 }
-                foreach (string storageKey in pendingStorageKeys)
-                    if (!File.Exists(_layout.GetProfilePath(storageKey)) && HasBackup(storageKey))
+                foreach (var pending in pendingStorageKeys)
+                {
+                    if (File.Exists(_layout.GetProfilePath(pending.Key))) continue;
+                    if (HasBackup(pending.Key))
                         throw new CharacterStorageException("A pending character primary cannot coexist with backups without an established primary.");
+                    // Until materialization a pending character always owns its slot.
+                    primaryStorageKeyByPlayerId.Remove(pending.Value);
+                }
 
                 // Only clean crash residue after every account/file has passed
                 // validation. A failure never deletes potential recovery data.
@@ -515,6 +567,7 @@ More details: README, character backup and restore sections.
                     TryDeleteCompletedStorageArtifact(path, "completed pending character primary");
                 foreach (string path in completedTemporaryPaths)
                     TryDeleteCompletedStorageArtifact(path, "stale completed character temporary file");
+                _startupProfiles = primaryStorageKeyByPlayerId;
             }
             catch (CharacterStorageException) { throw; }
             catch (Exception exception) when (!IntegrityCanonical.IsFatal(exception))
@@ -2186,11 +2239,16 @@ More details: README, character backup and restore sections.
             observed[storageKey] = storageKey;
         }
 
-        private int CountProfilesForAccount(string accountId)
+        internal int CountProfilesForAccount(string accountId) => CountOccupiedSlots(accountId, null, false);
+
+        internal int CountOccupiedSlots(string accountId, string? exceptKey, bool countAll)
         {
             try
             {
-                HashSet<string> keys = new HashSet<string>(CharacterStorageLayout.StorageKeyComparer);
+                var activity = countAll ? null : Activity;
+                HashSet<string> keys = activity != null && ConnectingSlots != null
+                    ? ConnectingSlots(accountId)
+                    : new HashSet<string>(CharacterStorageLayout.StorageKeyComparer);
                 Dictionary<string, string> canonicalKeys = new Dictionary<string, string>(CharacterStorageLayout.StorageKeyComparer);
                 foreach (string path in EnumerateAccountFiles(_layout.GetAccountDirectoryForAccount(accountId)))
                 {
@@ -2199,9 +2257,13 @@ More details: README, character backup and restore sections.
                     if (!pending && !TryParsePrimaryFilename(filename, out storageKey)) continue;
                     RegisterCanonicalStorageKey(canonicalKeys, storageKey);
                     CharacterIdentity identity = ReadStorageIdentity(path, storageKey);
-                    ReadAndValidateSnapshot(path, identity, pending);
+                    var envelope = ReadAndValidateSnapshot(path, identity, pending);
+                    if (!pending && activity != null && activity.IsArchived(storageKey,
+                            ReadValidatedStoredPlayerId(identity, envelope)) && PendingPersistence?.Invoke(storageKey) != true)
+                        continue;
                     keys.Add(storageKey);
                 }
+                if (exceptKey != null) keys.Remove(exceptKey);
                 return keys.Count;
             }
             catch (CharacterStorageException) { throw; }

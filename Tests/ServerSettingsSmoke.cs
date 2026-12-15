@@ -40,7 +40,7 @@ internal static class ServerSettingsSmoke
     private static void Parser()
     {
         ServerSettings defaults = ServerSettings.Parse(ServerSettings.DefaultYaml);
-        Check(defaults.MaxPlayers == 10 && defaults.MaxCharactersPerAccount == 3 && defaults.BackupsPerProfile == 30 && defaults.LoadServerCharacterOnJoin &&
+        Check(defaults.InactiveCharacterDays == 0 && defaults.MaxPlayers == 10 && defaults.MaxCharactersPerAccount == 3 && defaults.BackupsPerProfile == 30 && defaults.LoadServerCharacterOnJoin &&
             defaults.CheatDetectionResponse == DetectionAction.Kick && defaults.StatLimitResponse == DetectionAction.Log &&
             defaults.MaximumHealth == 800f && defaults.MaximumStamina == 800f && defaults.MaximumEitr == 500f &&
             defaults.MaximumCarryWeight == 2000f && defaults.MaximumDamage == 50000f &&
@@ -81,7 +81,7 @@ internal static class ServerSettingsSmoke
             "Server character loading defaults on and accepts an explicit true boolean");
         Check(!ServerSettings.Parse("serverSettings: {loadServerCharacterOnJoin: false}").LoadServerCharacterOnJoin,
             "An explicit false selects local-character capture on the next connection");
-        ServerSettings settings = ServerSettings.Parse(@"serverSettings: {maxPlayers: 250, maxCharactersPerAccount: 128, backupsPerProfile: 50, loadServerCharacterOnJoin: false}
+        ServerSettings settings = ServerSettings.Parse(@"serverSettings: {maxPlayers: 250, inactiveCharacterDays: 30, maxCharactersPerAccount: 128, backupsPerProfile: 50, loadServerCharacterOnJoin: false}
 forbiddenItems: [Wood, Stone]
 cheatDetection: {action: 'ban'}
 statCaps: {action: kick, health: 1000000, stamina: 1.5, eitr: 5e2, weight: 1, damage: 1000000000}
@@ -89,7 +89,7 @@ startItems:
   - Wood, 20
   - ' Stone , 10 '
   - Resin");
-        Check(settings.MaxPlayers == 250 && settings.MaxCharactersPerAccount == 128 && settings.BackupsPerProfile == 50 && !settings.LoadServerCharacterOnJoin &&
+        Check(settings.InactiveCharacterDays == 30 && settings.MaxPlayers == 250 && settings.MaxCharactersPerAccount == 128 && settings.BackupsPerProfile == 50 && !settings.LoadServerCharacterOnJoin &&
             settings.CheatDetectionResponse == DetectionAction.Ban && settings.StatLimitResponse == DetectionAction.Kick &&
             settings.MaximumHealth == 1000000 && settings.MaximumStamina == 1.5f && settings.MaximumEitr == 500 &&
             settings.MaximumCarryWeight == 1 && settings.MaximumDamage == 1000000000 &&
@@ -132,6 +132,7 @@ startItems:
             "serverSettings: {maxPlayers: []}", "serverSettings: {maxPlayers: {}}",
             "serverSettings: {maxPlayers: +24}", "serverSettings: {maxPlayers: 10, maxPlayers: 64}",
             "serverSettings: {maxCharactersPerAccount: 0}", "serverSettings: {maxCharactersPerAccount: 129}",
+            "serverSettings: {inactiveCharacterDays: -1}", "serverSettings: {inactiveCharacterDays: 36501}",
             "serverSettings: {maxCharactersPerAccount: '5'}", "serverSettings: {maxCharactersPerAccount: 5.0}",
             "serverSettings: {maxCharactersPerAccount: true}", "serverSettings: {backupsPerProfile: -1}",
             "serverSettings: {maxProfilesPerAccount: 3}",

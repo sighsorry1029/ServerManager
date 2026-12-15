@@ -6458,6 +6458,8 @@ internal static partial class ServerManagerRuntime
                                 out eventCharacterSession);
                         }
 
+                        if (eventCharacterSession != null)
+                            _serverCharacterService?.MarkCharacterReady(eventCharacterSession);
                         ServerEventDisplaySequences[rpc] = 1;
                         ServerEventRuntime.OnPlayerReady(
                             rpc,

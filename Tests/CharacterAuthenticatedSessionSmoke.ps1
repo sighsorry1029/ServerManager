@@ -129,6 +129,14 @@ try {
             $openingFixture = New-CharacterFixture ("positive-$backup-$kind")
             $nativePath = Write-NativeCharacter $openingFixture $storedPayload
             [byte[]]$nativeBefore = [IO.File]::ReadAllBytes($nativePath)
+            $archiveReturn = -not $backup -and $kind -eq 'raw'
+            if ($archiveReturn) {
+                $policy = $plugin.GetType('ServerManager.ServerSettings').GetMethod('Parse').Invoke(
+                    $null, @('serverSettings: {inactiveCharacterDays: 30, maxCharactersPerAccount: 1}'))
+                Invoke-Hidden $openingFixture.Service 'ApplyServerSettings' @($policy) | Out-Null
+                $record = (Invoke-Hidden $openingFixture.Service 'GetAdminCharacters')[0]
+                Assert-True (Invoke-Hidden $openingFixture.Service 'SetCharacterArchived' @($record, $true)).Success 'Cannot prepare archived auth fixture.'
+            }
             $backupMode = $backup
             $opened = $null
             $resolvedCharacter = $null
@@ -165,7 +173,14 @@ try {
                 (Get-Hidden $sessionArguments[1] 'BackupOnly') -eq $backup) 'The registered character session has the wrong identity or admission mode.'
             Assert-True (Test-Bytes ([IO.File]::ReadAllBytes($nativePath)) $nativeBefore) 'Opening a session rewrote the existing native character file.'
             Assert-True ([CharacterIdentityForeignSocket]::HostNameReads -eq 0) 'A spoofed socket-wrapper host name supplied character ownership.'
+            if ($archiveReturn) {
+                Invoke-Hidden $openingFixture.Service 'MarkCharacterReady' @($sessionArguments[1]) | Out-Null
+            }
             $openingFixture.Service.CloseServerSession($rpc)
+            if ($archiveReturn) {
+                $record = (Invoke-Hidden $openingFixture.Service 'GetAdminCharacters')[0]
+                Assert-True (-not (Get-Hidden $record 'Archived') -and $null -ne (Get-Hidden $record 'LastSeenUtc')) 'Authenticated remote reactivation failed.'
+            }
         }
     }
 

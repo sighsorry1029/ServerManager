@@ -36,7 +36,8 @@ try {
     $arguments = '"' + $pluginPath + '" "' + $GamePath + '" "' + $dataRoot + '"'
     $ownedProcess = Start-Process -FilePath $harness -ArgumentList $arguments -WorkingDirectory $testDirectory -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
     $null = $ownedProcess.Handle
-    $finished = $ownedProcess.WaitForExit(60000)
+    # Includes the real 30-second deadline plus production retry delays.
+    $finished = $ownedProcess.WaitForExit(75000)
     if (-not $finished) { $ownedProcess.Kill(); $null = $ownedProcess.WaitForExit(5000) }
     if (Test-Path -LiteralPath $stdout) { Get-Content -LiteralPath $stdout -TotalCount 100 }
     if (Test-Path -LiteralPath $stderr) { Get-Content -LiteralPath $stderr -TotalCount 100 }

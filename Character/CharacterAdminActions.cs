@@ -390,6 +390,9 @@ namespace ServerManager
         internal long DurableRevision { get; }
         internal long PlayerId { get; }
         internal bool IsOnline { get; }
+        internal bool Archived { get; set; }
+        internal DateTime? LastSeenUtc { get; set; }
+        internal bool ActivityEnabled { get; set; }
         internal CharacterSemanticSnapshot Snapshot { get; }
     }
 }

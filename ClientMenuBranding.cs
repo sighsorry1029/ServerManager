@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -127,6 +128,8 @@ internal static class ClientMenuBranding
     private static Sprite? _customLogo;
     private static Texture2D? _customLogoTexture;
     private static string? _logoSource;
+    private static string? _pendingLogoSource;
+    private static long _logoChangeDue;
     private static RemoteLogoLoad? _remoteLogoLoad;
     private static string? _remoteLogoAttemptedSource;
     private static string _lastEndpointWarning = string.Empty;
@@ -1169,46 +1172,64 @@ internal static class ClientMenuBranding
                 MaxResponseHeadersLength = 16
             };
             using HttpClient client = new(handler, true) { Timeout = Timeout.InfiniteTimeSpan };
-            for (int redirects = 0; ; ++redirects)
+            // Retries and redirects share the original deadline and redirect budget.
+            int redirects = 0, retries = 0;
+            while (true)
             {
                 token.ThrowIfCancellationRequested();
-                using HttpRequestMessage request = new(HttpMethod.Get, destination);
-                request.Headers.Accept.ParseAdd("image/png");
-                using HttpResponseMessage response = await AwaitLogoTask(
-                    client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token),
-                    token, late => late.Dispose()).ConfigureAwait(false);
-                int status = (int)response.StatusCode;
-                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
+                bool deferred = false;
+                try
                 {
-                    Uri? location = response.Headers.Location;
-                    if (redirects >= MaximumLogoRedirects || location == null ||
-                        !Uri.TryCreate(destination, location, out Uri next) ||
-                        !TryParseLogoUrl(next.AbsoluteUri, out destination, out _))
-                        throw new LogoDownloadException(LogoDownloadFailure.Redirect);
-                    continue;
-                }
-                if (status != 200) throw new LogoDownloadException(LogoDownloadFailure.HttpStatus, status);
-                if (response.Content == null) throw new LogoDownloadException(LogoDownloadFailure.InvalidPng);
-                if (response.Content.Headers.ContentLength > MaximumLogoBytes)
-                    throw new LogoDownloadException(LogoDownloadFailure.TooLarge);
-                using Stream stream = await AwaitLogoTask(response.Content.ReadAsStreamAsync(),
-                    token, late => late.Dispose()).ConfigureAwait(false);
-                using MemoryStream output = new();
-                byte[] buffer = new byte[16 * 1024];
-                while (true)
-                {
-                    int count = await AwaitLogoTask(stream.ReadAsync(buffer, 0, buffer.Length, token), token)
-                        .ConfigureAwait(false);
-                    token.ThrowIfCancellationRequested();
-                    if (count == 0) break;
-                    if (output.Length + count > MaximumLogoBytes)
+                    using HttpRequestMessage request = new(HttpMethod.Get, destination);
+                    request.Headers.Accept.ParseAdd("image/png");
+                    using HttpResponseMessage response = await AwaitLogoTask(
+                        client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token),
+                        token, late => late.Dispose()).ConfigureAwait(false);
+                    int status = (int)response.StatusCode;
+                    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
+                    {
+                        Uri? location = response.Headers.Location;
+                        if (redirects >= MaximumLogoRedirects || location == null ||
+                            !Uri.TryCreate(destination, location, out Uri next) ||
+                            !TryParseLogoUrl(next.AbsoluteUri, out destination, out _))
+                            throw new LogoDownloadException(LogoDownloadFailure.Redirect);
+                        redirects++;
+                        continue;
+                    }
+                    if (status != 200)
+                    {
+                        // Never retry sooner than the origin requested. A deferred
+                        // response is left to a later menu load instead.
+                        deferred = response.Headers.Contains("Retry-After");
+                        throw new LogoDownloadException(LogoDownloadFailure.HttpStatus, status);
+                    }
+                    if (response.Content == null) throw new LogoDownloadException(LogoDownloadFailure.InvalidPng);
+                    if (response.Content.Headers.ContentLength > MaximumLogoBytes)
                         throw new LogoDownloadException(LogoDownloadFailure.TooLarge);
-                    output.Write(buffer, 0, count);
+                    using Stream stream = await AwaitLogoTask(response.Content.ReadAsStreamAsync(),
+                        token, late => late.Dispose()).ConfigureAwait(false);
+                    using MemoryStream output = new();
+                    byte[] buffer = new byte[16 * 1024];
+                    while (true)
+                    {
+                        int count = await AwaitLogoTask(stream.ReadAsync(buffer, 0, buffer.Length, token), token)
+                            .ConfigureAwait(false);
+                        token.ThrowIfCancellationRequested();
+                        if (count == 0) break;
+                        if (output.Length + count > MaximumLogoBytes)
+                            throw new LogoDownloadException(LogoDownloadFailure.TooLarge);
+                        output.Write(buffer, 0, count);
+                    }
+                    byte[] data = output.ToArray();
+                    if (!TryValidatePng(data, out _, out _, out _))
+                        throw new LogoDownloadException(LogoDownloadFailure.InvalidPng);
+                    return data;
                 }
-                byte[] data = output.ToArray();
-                if (!TryValidatePng(data, out _, out _, out _))
-                    throw new LogoDownloadException(LogoDownloadFailure.InvalidPng);
-                return data;
+                catch (Exception ex) when (retries < 2 && !deferred && !token.IsCancellationRequested &&
+                    IsTransientLogoFailure(ex))
+                {
+                    await Task.Delay(++retries == 1 ? 1000 : 3000, token).ConfigureAwait(false);
+                }
             }
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested && deadline.IsCancellationRequested)
@@ -1221,6 +1242,25 @@ internal static class ClientMenuBranding
         {
             throw new LogoDownloadException(LogoDownloadFailure.Network);
         }
+    }
+
+    private static bool IsTransientLogoFailure(Exception error)
+    {
+        if (error is LogoDownloadException failure)
+            return failure.Failure == LogoDownloadFailure.HttpStatus &&
+                failure.Status is 408 or 500 or 502 or 503 or 504;
+        if (error is not (HttpRequestException or IOException or SocketException or WebException or TimeoutException))
+            return false;
+        // Mono may wrap TLS and certificate failures in a transport exception.
+        for (Exception? cause = error; cause != null; cause = cause.InnerException)
+        {
+            if (cause is AuthenticationException || IntegrityCanonical.IsFatal(cause)) return false;
+            if (cause is WebException web)
+                return web.Status is WebExceptionStatus.Timeout or WebExceptionStatus.ConnectFailure or
+                    WebExceptionStatus.ConnectionClosed or WebExceptionStatus.NameResolutionFailure or
+                    WebExceptionStatus.SendFailure or WebExceptionStatus.ReceiveFailure or WebExceptionStatus.KeepAliveFailure;
+        }
+        return true;
     }
 
     // Some Mono handlers do not promptly honor cancellation during DNS/body IO.
@@ -1496,7 +1536,13 @@ internal static class ClientMenuBranding
 
     internal static void OnUiUpdate(FejdStartup startup)
     {
-        if (CanUseClientUi(startup)) RefreshMenuCompatibility(startup);
+        if (CanUseClientUi(startup))
+        {
+            RefreshMenuCompatibility(startup);
+            if (!_customMenuActive && ReferenceEquals(_startup, startup) &&
+                LogoChangeReady(ServerManagerPlugin.BrandingLogoPath?.Value ?? string.Empty))
+                ApplyLogo(startup);
+        }
         UpdateMenuGuide(startup);
         TickRemoteLogo(startup);
         if (!_armed ||
@@ -2089,13 +2135,31 @@ internal static class ClientMenuBranding
         restored.RestoreStyle();
     }
 
+    // Configuration Manager can publish every keystroke. Revoke the previous
+    // request immediately, but only touch files or start HTTPS once typing stops.
+    private static bool LogoChangeReady(string requested)
+    {
+        if (!string.Equals(_pendingLogoSource ?? _logoSource, requested, StringComparison.Ordinal))
+        {
+            CancelRemoteLogo();
+            _remoteLogoAttemptedSource = null; // Also allow A -> B -> A during the delay.
+            _pendingLogoSource = requested;
+            _logoChangeDue = System.Diagnostics.Stopwatch.GetTimestamp() +
+                System.Diagnostics.Stopwatch.Frequency * 4 / 10;
+        }
+        return _pendingLogoSource != null && (string.IsNullOrWhiteSpace(requested) ||
+            System.Diagnostics.Stopwatch.GetTimestamp() >= _logoChangeDue);
+    }
+
     private static void ApplyLogo(FejdStartup startup)
     {
+        _pendingLogoSource = null;
         if (_customMenuActive)
         {
             ReleaseCustomLogo(restoreVanilla: true);
             return;
         }
+        string requested = ServerManagerPlugin.BrandingLogoPath?.Value ?? string.Empty;
         Transform? logoTransform =
             startup.m_mainMenu?.transform.Find("Logo/LOGO");
         Image? image = logoTransform == null
@@ -2103,6 +2167,8 @@ internal static class ClientMenuBranding
             : logoTransform.GetComponent<Image>();
         if (image == null)
         {
+            ReleaseCustomLogo(restoreVanilla: true);
+            _logoSource = requested; // A missing target must not cause a per-frame scene search.
             WarnOnce(
                 ref _lastLogoWarning,
                 "missing-logo-image",
@@ -2111,7 +2177,6 @@ internal static class ClientMenuBranding
             return;
         }
 
-        string requested = ServerManagerPlugin.BrandingLogoPath?.Value ?? string.Empty;
         if (!ReferenceEquals(_logoImage, image) || !string.Equals(_logoSource, requested, StringComparison.Ordinal))
         {
             ReleaseCustomLogo(restoreVanilla: true);
@@ -2294,6 +2359,7 @@ internal static class ClientMenuBranding
     private static void ReleaseCustomLogo(bool restoreVanilla)
     {
         CancelRemoteLogo();
+        _pendingLogoSource = null;
         _remoteLogoAttemptedSource = null;
         _logoSource = null;
         if (restoreVanilla &&

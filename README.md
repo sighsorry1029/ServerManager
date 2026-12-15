@@ -27,7 +27,8 @@ Edit the generated **`ServerManager.yml`** on the server. Most edits reload whil
 | Decision | Default and what to change |
 | --- | --- |
 | Player slots | Under `serverSettings`, leave `maxPlayers: 10` to let the game or another mod decide. Set **11–250** to override it next time the server starts or the host reopens the world. |
-| Character slots and backups | `maxCharactersPerAccount: 3` and `backupsPerProfile: 30` under `serverSettings`. Lowering the character limit does not lock out existing characters. Verified admins and the local host bypass the creation limit. |
+| Character slots and backups | `maxCharactersPerAccount: 3` and `backupsPerProfile: 30` under `serverSettings`. Lowering the limit does not lock out active characters. Verified admins and the local host are exempt when joining. |
+| Inactive characters | Set `inactiveCharacterDays: 30` under `serverSettings` to free a slot after 30 days offline. Saves and backups stay in place. Returning characters need a free slot. Off by default (`0`); server characters only. |
 | Starting gear | `startItems` replaces the **whole** starting inventory for new server characters. The default equips a midsummer crown and rag armor and adds a torch. Use exact prefab names, e.g. `Wood, 5`; use `[]` to start with nothing. No repeat grants on reconnect or import. |
 | Item and stat rules | `forbiddenItems` lists banned item prefabs. `statCaps` covers health, stamina, eitr, weight and damage; its default action is `log`. The damage cap defaults to **50000** and can block excessive damage even in log mode. |
 | Cheat detection | Under `cheatDetection`, `action` defaults to `kick`. Choose `log`, `kick` or `ban`. A detector diagnostic is not proof of cheating and does not mean DLL checks were skipped. |

@@ -692,10 +692,19 @@ internal sealed class UpgradeWorldScheduleBridge : IDisposable
     }
     private static MethodInfo RequireMethod(Type type, string name, bool isStatic, Type returns, params Type[] arguments)
     {
-        MethodInfo? method = type.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic | (isStatic ? BindingFlags.Static : BindingFlags.Instance), null, arguments, null);
+        var flags = BindingFlags.Public | BindingFlags.NonPublic | (isStatic ? BindingFlags.Static : BindingFlags.Instance);
+        MethodInfo? method = type.GetMethod(name, flags, null, arguments, null);
         if (method == null || method.IsStatic != isStatic || method.ReturnType != returns || method.IsAbstract || method.ContainsGenericParameters)
             throw MissingMethod(type, name, returns, arguments);
-        return method;
+        if (method.DeclaringType == method.ReflectedType) return method;
+
+        // HarmonyX needs the declaration, not a separate reflected target per child.
+        // Keep the selected override (not GetBaseDefinition) before deduplicating hooks.
+        MethodInfo? declared = method.DeclaringType?.GetMethod(name, flags | BindingFlags.DeclaredOnly, null, arguments, null);
+        if (declared == null || declared.ReflectedType != declared.DeclaringType || declared.DeclaringType != method.DeclaringType ||
+            declared.Module != method.Module || declared.MetadataToken != method.MetadataToken)
+            throw MissingMethod(type, name, returns, arguments);
+        return declared;
     }
 
     private static MissingMethodException MissingMethod(Type type, string name, Type returns, Type[] arguments)

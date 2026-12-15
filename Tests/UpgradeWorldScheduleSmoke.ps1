@@ -54,7 +54,7 @@ try {
         if (-not $finished -or $process.ExitCode -ne 0) { throw "Upgrade World capability fixture failed: $variant" }
     }
 
-    # A small real-Harmony probe complements the fixture's intentional fake patcher.
+    # Compile the same bridge and game fixtures with real Harmony instead of the fake patcher.
     # Use trusted restored tools whose bytes match this installed BepInEx stack;
     # this identity check identifies the TEST TOOL, not an Upgrade World allowlist.
     $harmonyTools = @(
@@ -82,6 +82,9 @@ try {
         ("/reference:" + (Join-Path $framework 'System.dll')) `
         ("/reference:" + (Join-Path $framework 'System.Core.dll')) `
         ("/reference:" + (Join-Path $directory '0Harmony.dll')) `
+        /define:UW_REAL_HARMONY `
+        (Join-Path $ProjectRoot 'Scheduling\UpgradeWorldScheduleBridge.cs') `
+        (Join-Path $ProjectRoot 'Tests\UpgradeWorldScheduleSmoke.cs') `
         (Join-Path $ProjectRoot 'Tests\UpgradeWorldScheduleHarmonySmoke.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Real-Harmony lifecycle probe compilation failed.' }
     $process.Dispose()

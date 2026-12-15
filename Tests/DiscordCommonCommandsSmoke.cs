@@ -60,6 +60,8 @@ internal static class DiscordCommonCommandsSmoke
         new("characterinfo", "characterinfo \"Player Name\"", "player", "Player Name"),
         new("characterbackups", "characterbackups \"Player Name\" \"2\"", "player", "Player Name", "page", "2"),
         new("characterrestore", "characterrestore \"Player Name\" \"0123456789abcdef0123456789abcdef\"", "player", "Player Name", "backup_id", "0123456789abcdef0123456789abcdef"),
+        new("characterarchive", "characterarchive \"Player Name\"", "player", "Player Name"),
+        new("characterreactivate", "characterreactivate \"Player Name\"", "player", "Player Name"),
         new("giveitem", "giveitem \"Player Name\" \"Wood\" \"3\" \"2\"", "player", "Player Name", "prefab", "Wood", "amount", "3", "quality", "2"),
         new("teleport", "teleport \"Player Name\" \"1\" \"2\" \"3\"", "player", "Player Name", "x", "1", "y", "2", "z", "3"),
         new("skillget", "skillget \"Player Name\"", "player", "Player Name"),
@@ -337,7 +339,7 @@ internal static class DiscordCommonCommandsSmoke
     }
     private static void AdapterArguments()
     {
-        Check(Names.Length == 35 && Names.Distinct().Count() == 35, "Exactly 35 unique flat commands");
+        Check(Names.Length == 37 && Names.Distinct().Count() == 37, "Exactly 37 unique flat commands");
         Check(Names.All(name => !name.Contains("-")), "Every public command name is hyphen-free");
         Check(new HashSet<string>(Names.Where(name => name != "rcon")).SetEquals(ServerCommands.FlatCommandNames),
             "Discord leaf names match the shared public catalog exactly");
@@ -1168,7 +1170,7 @@ namespace ServerManager.Commands
             "status", "players", "announce", "chat", "banlist",
             "adminlist", "adminadd", "adminremove", "accesslist", "accessadd", "accessremove",
             "keylist", "keyadd", "keyremove", "eventstart", "eventstop", "characterlist",
-            "characterinfo", "characterbackups", "characterrestore", "giveitem", "graverecall", "teleport", "skillget", "skillset",
+            "characterinfo", "characterbackups", "characterrestore", "characterarchive", "characterreactivate", "giveitem", "graverecall", "teleport", "skillget", "skillset",
             "heal", "damage", "modsstatus", "modsreload", "discordstatus", "discordtest", "cronstatus", "cronack", "help"
         });
         internal sealed class Call

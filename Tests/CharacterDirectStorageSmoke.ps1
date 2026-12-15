@@ -645,6 +645,138 @@ try {
     $reservedFixture.Service.CloseServerSession($reservedRpc)
     $script:quotaAdminAllowed = $false
 
+    # Same account, two profiles; simulate elapsed wall time only in the owned
+    # activity file. Exercise the real validation, admission and save leases.
+    function Use-ArchiveSettings($f, [int]$days = 30, [bool]$load = $true) {
+        $yaml = "serverSettings: {inactiveCharacterDays: $days, maxCharactersPerAccount: 2, loadServerCharacterOnJoin: " +
+            $load.ToString().ToLowerInvariant() + '}'
+        $settings = $script:plugin.GetType('ServerManager.ServerSettings').GetMethod('Parse').Invoke($null, @($yaml))
+        Invoke-Hidden $f.Service 'ApplyServerSettings' @($settings) | Out-Null
+    }
+    function Archive-Record($f, [long]$id) {
+        $records = Invoke-Hidden $f.Service 'GetAdminCharacters'
+        foreach ($r in $records) { if ((Get-Hidden $r 'PlayerId') -eq $id) { return $r } }
+        throw "Character $id missing from list."
+    }
+    $idleRoot = Join-Path 'idle' 'characters'
+    $idle = New-DirectFixture $idleRoot
+    $account = 'steamworks:76561198000000079'
+    $archer = New-Instance 'CharacterIdentity' @($account, 'Archer One')
+    $warrior = New-Instance 'CharacterIdentity' @($account, 'Warrior')
+    $mage = New-Instance 'CharacterIdentity' @($account, 'Mage')
+    $archerFile = Write-DirectCharacter $idle $archer (New-ProfilePayload 'Archer One' 7901 'archer-equipped' -ItemPrefab 'Wood')
+    $backupPath = Write-DirectBackup $idle $archer (New-ProfilePayload 'Archer One' 7901 'prior-archer')
+    $primaryHash = (Get-FileHash -LiteralPath $archerFile.Path).Hash
+    $backupHash = (Get-FileHash -LiteralPath $backupPath).Hash
+    Write-DirectCharacter $idle $warrior (New-ProfilePayload 'Warrior' 7902 'other') | Out-Null
+    [IO.File]::SetLastWriteTimeUtc($archerFile.Path, [DateTime]::UtcNow.AddYears(-1))
+    $activityPath = Join-Path $directRoot 'idle/character_activity.yml'
+    Validate-DirectStorage $idle
+    Use-ArchiveSettings $idle 0
+    Assert-True (-not (Test-Path -LiteralPath $activityPath)) 'Disabled archiving touched disk.'
+    Use-ArchiveSettings $idle
+    $oldRecord = Archive-Record $idle 7901
+    Assert-True ((Test-Path -LiteralPath $activityPath) -and -not (Get-Hidden $oldRecord 'Archived') -and
+        $null -eq (Get-Hidden $oldRecord 'LastSeenUtc')) 'An existing file did not receive grace, or discovery faked a login.'
+    Assert-Throws { Prepare-QuotaCharacter $idle $mage 7903 } '*quota*'
+    $idle.Service.Dispose()
+    $past = [DateTime]::UtcNow.AddDays(-31).ToString('O')
+    $lines = [IO.File]::ReadAllLines($activityPath)
+    $lines = foreach ($line in $lines) {
+        if ($line.Contains($archerFile.Key)) { $line -replace '\d{4}-\d\d-\d\dT[^"]+Z', $past } else { $line }
+    }
+    [IO.File]::WriteAllLines($activityPath, [string[]]$lines)
+    $idle = New-DirectFixture $idleRoot
+    Validate-DirectStorage $idle
+    Use-ArchiveSettings $idle
+    Assert-True ((Get-Hidden (Archive-Record $idle 7901) 'Archived') -and
+        -not (Get-Hidden (Archive-Record $idle 7902) 'Archived')) 'Inactivity leaked between characters on one account.'
+    # A returning player reserves a slot before Ready but abandoning the
+    # handshake must not consume it permanently, even with a warm RAM snapshot.
+    $rpc = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($game.GetType('ZRpc', $true))
+    $returning = Invoke-Hidden $idle.Service 'OpenOrCreateSessionCore' @($archer, $rpc)
+    Assert-True (-not $returning.PendingInitialCommit -and
+        (Test-Bytes $returning.Snapshot.GetPayloadCopy() $archerFile.Payload)) 'A return replaced the player or gave a new kit.'
+    Assert-Throws { Prepare-QuotaCharacter $idle $mage 7903 } '*quota*'
+    $idle.Service.CloseServerSession($rpc)
+    Assert-True (Get-Hidden (Archive-Record $idle 7901) 'Archived') 'Aborted connection reactivated the character.'
+    $prepared = Prepare-QuotaCharacter $idle $mage 7903
+    Finalize-QuotaCharacter $idle $mage $prepared | Out-Null
+    Assert-Throws { Invoke-Hidden $idle.Service 'OpenOrCreateSessionCore' @($archer, $rpc) } '*slot for reactivation*'
+    $blocked = Invoke-Hidden $idle.Service 'SetCharacterArchived' @((Archive-Record $idle 7901), $false)
+    Assert-True (-not $blocked.Success -and $blocked.Code -eq 'profile_limit') 'Manual reactivation bypassed a full account.'
+    $freed = Invoke-Hidden $idle.Service 'SetCharacterArchived' @((Archive-Record $idle 7902), $true)
+    Assert-True $freed.Success 'Admin failed to free a slot.'
+    $returning = Invoke-Hidden $idle.Service 'OpenOrCreateLocalHostSession' @($archer)
+    $lookup = [object[]]@($returning.Snapshot.SessionId, $null)
+    Assert-True (Invoke-Hidden $idle.Service 'TryGetLocalHostSession' $lookup) 'Return lost its host session.'
+    Invoke-Hidden $idle.Service 'MarkCharacterReady' @($lookup[1]) | Out-Null
+    $busy = Invoke-Hidden $idle.Service 'SetCharacterArchived' @($oldRecord, $true)
+    Assert-True (-not $busy.Success -and $busy.Code -eq 'character_busy') 'Online archiving allowed.'
+    Invoke-Hidden $idle.Service 'CloseLocalHostSession' @($returning.Snapshot.SessionId) | Out-Null
+    $idle.Service.Dispose()
+    $idle = New-DirectFixture $idleRoot
+    Validate-DirectStorage $idle
+    Use-ArchiveSettings $idle
+    $returned = Archive-Record $idle 7901
+    Assert-True (-not (Get-Hidden $returned 'Archived') -and $null -ne (Get-Hidden $returned 'LastSeenUtc') -and
+        (Get-Hidden (Archive-Record $idle 7902) 'Archived')) 'Manual archiving or reactivation was lost on restart.'
+    Assert-True ((Invoke-Hidden $idle.Service 'SetCharacterArchived' @($returned, $true)).Success -and
+        (Invoke-Hidden $idle.Service 'SetCharacterArchived' @((Archive-Record $idle 7902), $false)).Success) 'Manual slot swap failed.'
+    Use-ArchiveSettings $idle 30 $false
+    Assert-True ((Invoke-Hidden $idle.Repository 'CountProfilesForAccount' @($account)) -eq 3) 'Backup-only mode ignored disk owners.'
+    $idle.Service.Dispose()
+    $idle = New-DirectFixture $idleRoot
+    Validate-DirectStorage $idle
+    Use-ArchiveSettings $idle
+    Assert-True (-not (Get-Hidden (Archive-Record $idle 7901) 'Archived')) 'Restart after a tracking gap reused an obsolete archive flag.'
+    $currentArcher = Archive-Record $idle 7901
+    Assert-True ((Invoke-Hidden $idle.Service 'SetCharacterArchived' @($currentArcher, $true)).Success) 'Manual archive failed after tracking resumed.'
+    Assert-Throws { Invoke-Hidden $idle.Service 'OpenBackupLocalHostSession' @(
+        (New-Instance 'CharacterIdentity' @('steamworks:76561198000000078', 'Foreign')),
+        (New-ProfilePayload 'Foreign' 7901 'attempted-alias')) } '*PlayerProfile ID*'
+    Assert-True (((Get-FileHash -LiteralPath $archerFile.Path).Hash -eq $primaryHash) -and
+        ((Get-FileHash -LiteralPath $backupPath).Hash -eq $backupHash)) 'Archiving changed primary or backup bytes.'
+    $idle.Service.Dispose()
+    # A stopped-server import under the same canonical key must not inherit
+    # the previous player's dormant flag. Corrupt metadata never frees slots.
+    $idle = New-DirectFixture $idleRoot
+    Write-DirectCharacter $idle $archer (New-ProfilePayload 'Archer One' 7999 'replacement') | Out-Null
+    Validate-DirectStorage $idle
+    Use-ArchiveSettings $idle
+    Assert-True (-not (Get-Hidden (Archive-Record $idle 7999) 'Archived')) 'Replacement inherited archived PlayerID.'
+    $idle.Service.Dispose()
+    [IO.File]::WriteAllText($activityPath, 'broken: [')
+    $idle = New-DirectFixture $idleRoot
+    Validate-DirectStorage $idle
+    Use-ArchiveSettings $idle
+    Assert-True ((Invoke-Hidden $idle.Repository 'CountProfilesForAccount' @($account)) -eq 3 -and
+        -not (Get-Hidden (Archive-Record $idle 7999) 'ActivityEnabled') -and
+        [IO.File]::ReadAllText($activityPath) -ceq 'broken: [') 'Bad metadata freed a slot or was overwritten.'
+    Write-Host 'Inactive character grace, restart, quota, reconnect, manual swap, PlayerID, corruption and byte preservation passed.'
+
+    $flushing = New-DirectFixture (Join-Path 'idle-flush' 'characters')
+    Write-DirectCharacter $flushing $archer (New-ProfilePayload 'Archer One' 7901 'previous') | Out-Null
+    Validate-DirectStorage $flushing
+    Use-ArchiveSettings $flushing
+    $profile = Archive-Record $flushing 7901
+    $play = Invoke-Hidden $flushing.Service 'OpenOrCreateLocalHostSession' @($archer)
+    $progress = New-ProfilePayload 'Archer One' 7901 'next-checkpoint'
+    $request = New-Request $archer $play.Snapshot.SessionId 2 1 $progress
+    Assert-True (Invoke-Hidden $flushing.Service 'HandleLocalHostSaveRequest' @($play.Snapshot.SessionId, $request)).Accepted 'Could not stage profile progress.'
+    Invoke-Hidden $flushing.Service 'CloseLocalHostSession' @($play.Snapshot.SessionId) | Out-Null
+    $beforeFlush = Invoke-Hidden $flushing.Service 'SetCharacterArchived' @($profile, $true)
+    Assert-True ($beforeFlush.Code -eq 'character_busy') 'Dirty RAM state was archived before a world save.'
+    $batch = Invoke-Hidden $flushing.Service 'BeginCheckpoint'
+    $duringFlush = Invoke-Hidden $flushing.Service 'SetCharacterArchived' @($profile, $true)
+    Assert-True ($duringFlush.Code -eq 'character_busy') 'An outstanding checkpoint was ignored.'
+    Invoke-Hidden $flushing.Service 'CommitCheckpointEntry' @($batch, (Get-Hidden $batch 'Entries')[0]) | Out-Null
+    Assert-True (Invoke-Hidden $flushing.Service 'SetCharacterArchived' @($profile, $true)).Success 'Settled profile did not release its slot.'
+    $afterFlush = Invoke-Hidden $flushing.Service 'OpenOrCreateLocalHostSession' @($archer)
+    Assert-True (Test-Bytes $afterFlush.Snapshot.GetPayloadCopy() $progress) 'Reactivation lost the committed update.'
+    Invoke-Hidden $flushing.Service 'CloseLocalHostSession' @($afterFlush.Snapshot.SessionId) | Out-Null
+    Write-Host 'Archiving protected uncommitted RAM and pending checkpoints; reactivation retained the latest bytes.'
+
     $pendingFixture = New-DirectFixture 'pending-recovery'
     $pendingIdentity = New-Instance 'CharacterIdentity' @('steamworks:76561198000000005', 'PendingHero')
     $pendingKey = $pendingFixture.Keys.DeriveStorageKey($pendingIdentity)

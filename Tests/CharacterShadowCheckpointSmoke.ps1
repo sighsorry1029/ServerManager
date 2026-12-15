@@ -1081,7 +1081,7 @@ Assert-True (
     $null -ne $finalizerFailureReport -and
     $null -ne $peerCleanupCall -and
     $beforeShutdownFailureReports.Count -ge 2 -and
-    $shutdownStepCalls.Count -eq 18 -and
+    $shutdownStepCalls.Count -eq 19 -and
     $null -ne $shutdownStepAction -and
     $null -ne $shutdownStepFailureReport) `
     "StopAll hooks can suppress vanilla, lose server-role state, or no longer isolate peer/staged cleanup failures."
@@ -1267,6 +1267,7 @@ Assert-True (
         '"server shutdown event publication"') -and
     -not $failedShutdownSource.Contains(
         '"player activity log shutdown"') -and
+    -not $failedShutdownSource.Contains('"log settings shutdown"') -and
     -not $failedShutdownSource.Contains(
         '"character service disposal"') -and
     -not $failedShutdownSource.Contains('"server data-root release"') -and
@@ -1276,7 +1277,8 @@ Assert-True (
         'RunNetworkShutdownStep\(')).Count -eq 2 -and
     ([Text.RegularExpressions.Regex]::Matches(
         $successfulShutdownSource,
-        'RunNetworkShutdownStep\(')).Count -eq 12 -and
+        'RunNetworkShutdownStep\(')).Count -eq 13 -and
+    $successfulShutdownSource.Contains('"log settings shutdown"') -and
     $successfulDrainOffset -ge 0 -and
     $successfulRetryOffset -gt $successfulDrainOffset -and
     $successfulPublishOffset -gt $successfulRetryOffset -and

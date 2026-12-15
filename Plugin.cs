@@ -16,7 +16,7 @@ namespace ServerManager;
 public sealed class ServerManagerPlugin : BaseUnityPlugin
 {
     internal const string ModName = "ServerManager";
-    internal const string ModVersion = "1.3.2";
+    internal const string ModVersion = "1.3.3";
     internal const string Author = "sighsorry";
     internal const string ModGuid = "sighsorry.ServerManager";
     internal const bool DefaultEnforceModPolicy = true;
@@ -223,10 +223,11 @@ public sealed class ServerManagerPlugin : BaseUnityPlugin
             "https://i.ibb.co/23XsG7tz/download.png",
             "PNG path relative to BepInEx (for example plugins/MyModpack/logo.png), or an " +
             "HTTPS URL returning PNG data. Local folders are not searched. HTTPS loads in the " +
-            "background with a 30-second total timeout, an 8 MiB limit and a last-good cache " +
+            "background with up to two retries within 30 seconds, an 8 MiB limit and a last-good cache " +
             "under Valheim's local save path/ServerManager/cache/logos. Failures keep the cached or vanilla logo. " +
             "Absolute file paths, escaping paths, HTTP URLs, URL credentials and fragments " +
-            "are rejected. Leave empty for the vanilla logo. Restart the client after changing it.", 3);
+            "are rejected. Leave empty for the vanilla logo. Configuration Manager changes apply live in the menu. " +
+            "CustomMainMenu controls the logo when active.", 3);
 
         ShowEventNotifications = Bind(
             "1 - Client",

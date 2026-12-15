@@ -1,8 +1,13 @@
 // Real Harmony on managed-only fixtures. No Unity/plugin assembly is loaded or executed.
 using System;
+using System.Diagnostics;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
+using HarmonyLib.Tools;
+using ServerManager;
+using UpgradeWorld;
 
 internal static class UpgradeWorldScheduleHarmonySmoke
 {
@@ -21,6 +26,7 @@ internal static class UpgradeWorldScheduleHarmonySmoke
     private static void Run()
     {
         Console.WriteLine("Harmony under test: " + typeof(Harmony).Assembly.FullName);
+        CheckBridgeTargets();
         var observer = new Harmony(Owner);
         var foreign = new Harmony(ForeignOwner);
         MethodInfo baseEnd = typeof(BaseOperation).GetMethod(nameof(BaseOperation.End))!;
@@ -70,6 +76,67 @@ internal static class UpgradeWorldScheduleHarmonySmoke
             Check(_calls == 2 && _skipped == 1, "Foreign behavior remains active after observer cleanup");
         }
         finally { observer.UnpatchSelf(); foreign.UnpatchSelf(); }
+    }
+
+    private static void CheckBridgeTargets()
+    {
+        BepInEx.Bootstrap.Chainloader.PluginInfos["upgrade_world"] = new();
+        int warnings = 0;
+        void OnLog(object sender, Logger.LogEventArgs args)
+        {
+            if (args.LogChannel == Logger.LogChannel.Warn && args.Message.Contains("Patch the declared method"))
+                warnings++;
+        }
+        var filter = Logger.ChannelFilter;
+        Logger.ChannelFilter |= Logger.LogChannel.Warn;
+        Logger.MessageReceived += OnLog;
+        try
+        {
+            foreach (ExecutedOperation operation in new ExecutedOperation[] { new ResetZones(), new Generate() })
+            {
+                Check(UpgradeWorldScheduleBridge.TryCreate(out var bridge, out string code),
+                    "Bridge installation: " + code + " " + string.Join("; ", ServerManagerPlugin.Log.Warnings));
+                string owner;
+                using (bridge!)
+                {
+                    Check(warnings == 0, "HarmonyX inherited-target warnings: " + warnings);
+                    var ends = Harmony.GetAllPatchedMethods().Where(m => m.Name == "OnEnd" &&
+                        Harmony.GetPatchInfo(m).Owners.Any()).ToArray();
+                    Check(ends.Length == 2 && ends.All(m => m.DeclaringType == m.ReflectedType && m.GetParameters().Length == 0)
+                        && ends.Any(m => m.DeclaringType == typeof(ExecutedOperation)) && ends.Any(m => m.DeclaringType == typeof(Generate)),
+                        "Shared End and override are distinct declared targets; the overload is untouched");
+                    owner = Harmony.GetPatchInfo(ends[0]).Owners.Single();
+                    foreach (var end in ends)
+                    {
+                        var hooks = Harmony.GetPatchInfo(end);
+                        Check(hooks.Prefixes.Single().owner == owner && hooks.Postfixes.Single().owner == owner &&
+                            hooks.Finalizers.Single().owner == owner, "One End hook set per implementation");
+                    }
+                    string command = operation is Generate ? "zones_generate start" : "zones_reset start";
+                    var result = bridge!.Begin(command, () =>
+                    {
+                        Executor.AddOperation(operation, true);
+                        operation.Init();
+                        Executor.Work.Add(operation);
+                        Executor.Busy = new UnityEngine.Coroutine();
+                        return new ServerManager.Events.ServerManagerCommandResult(true, "rcon_dispatched");
+                    });
+                    Check(result.State == UpgradeWorldScheduleState.Pending, "Admitted: " + result.Code);
+                    var work = operation.Execute(new Stopwatch());
+                    while (work.MoveNext()) { }
+                    Check(bridge.Poll().State == UpgradeWorldScheduleState.Pending, "Wait for executor drain after End");
+                    Executor.Work.Clear();
+                    Executor.Busy = null;
+                    Check(bridge.Poll().State == UpgradeWorldScheduleState.Succeeded, "One observed completion");
+                }
+                Check(!Harmony.HasAnyPatches(owner), "No observer patches left for the next run");
+            }
+        }
+        finally
+        {
+            Logger.MessageReceived -= OnLog;
+            Logger.ChannelFilter = filter;
+        }
     }
 
     private static void Check(bool condition, string message)

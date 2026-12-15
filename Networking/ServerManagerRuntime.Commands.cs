@@ -671,8 +671,12 @@ internal static partial class ServerManagerRuntime
                 args.Length == 4 ? int.Parse(args[3], CultureInfo.InvariantCulture) : 1);
         if (args[1] == "restore")
             return _serverCharacterService.RestoreAdminBackup(records[0].AccountId, records[0].CharacterName, args[3]);
+        if (args[1] == "archive" || args[1] == "reactivate")
+            return _serverCharacterService.SetCharacterArchived(records[0], args[1] == "archive");
         return ServerCommands.Success("characters", string.Join("\n", records.Take(30).Select(record =>
-            record.AccountId + "/" + record.CharacterName + " player=" + record.PlayerId + " " + (record.IsOnline ? "online" : "offline") +
+            record.AccountId + "/" + record.CharacterName + " player=" + record.PlayerId + " " +
+            (record.IsOnline ? "online" : record.Archived ? "archived" : "offline") +
+            (record.ActivityEnabled ? " lastSeen=" + (record.LastSeenUtc?.ToString("u", CultureInfo.InvariantCulture) ?? "unknown") : "") +
             " RAM=" + record.Revision + " disk=" + record.DurableRevision)) + (records.Length > 30 ? "\n[first 30 shown]" : ""));
     }
 

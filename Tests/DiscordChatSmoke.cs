@@ -580,7 +580,7 @@ namespace ServerManager.Commands
         {
             "status", "players", "announce", "chat", "adminlist", "adminadd", "adminremove",
             "accesslist", "accessadd", "accessremove", "banlist", "keylist", "keyadd", "keyremove",
-            "eventstart", "eventstop", "characterlist", "characterinfo", "characterbackups", "characterrestore", "giveitem", "graverecall", "teleport",
+            "eventstart", "eventstop", "characterlist", "characterinfo", "characterbackups", "characterrestore", "characterarchive", "characterreactivate", "giveitem", "graverecall", "teleport",
             "skillget", "skillset", "heal", "damage", "modsstatus", "modsreload",
             "discordstatus", "discordtest", "cronstatus", "cronack", "help"
         };

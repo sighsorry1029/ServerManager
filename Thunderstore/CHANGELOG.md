@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.3
+
+- Set `serverSettings.inactiveCharacterDays` to free a character slot after that many days offline. This is off by default (`0`) and applies only to server characters. Each character has its own timer. Saves and backups stay in place. Returning characters reactivate automatically if a slot is free.
+- With this setting enabled, admins can free or reclaim a slot with `sm:characterarchive <target>` and `sm:characterreactivate <target>`, or the matching Discord commands. Use `Steam64/name` when players share a name. Include `character_activity.yml` in server backups.
+- Changing `Logo Path` in Configuration Manager now updates the main menu without a restart. HTTPS logos retry temporary failures up to twice within the same 30-second timeout.
+- Fixed repeated HarmonyX warnings when starting scheduled Upgrade World jobs. ServerManager now tracks shared methods once and still waits for the job to finish. No changes to `cron.yml` are needed.
+
 ## 1.3.2
 
 - **Update the server first, then clients.** Clients now report plugin and patcher versions alongside DLL hashes. Older servers cannot read the new report. DLL approval still uses hashes, not version labels.

@@ -549,6 +549,8 @@ internal static class LocalHostCharacterRuntime
 
     private static void NotifyReady(HostState state)
     {
+        if (!state.Session.ActivityReady && !state.Session.BackupOnly)
+            state.Service.MarkCharacterReady(state.Session);
         try { PlayerActivityRuntime.OnLocalHostCharacterReady(state.Session); }
         catch (Exception exception) when (!IntegrityCanonical.IsFatal(exception))
         { Warn(state, "Host character activity logging was unavailable. " + exception.Message); }

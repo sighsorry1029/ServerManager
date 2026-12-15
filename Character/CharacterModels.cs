@@ -754,6 +754,7 @@ namespace ServerManager
 
     public sealed class CharacterSession
     {
+        internal bool ActivityReady { get; set; }
         private const int MaximumSaveHealthErrorCharacters = 2048;
         private readonly object _revisionLock = new object();
         private readonly object _saveLock = new object();

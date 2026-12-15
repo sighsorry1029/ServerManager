@@ -4,9 +4,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using ServerManager;
 using ServerManager.Events;
 
+#if !UW_REAL_HARMONY
 internal static class UpgradeWorldScheduleSmoke
 {
     private static int _checks;
@@ -512,6 +514,9 @@ namespace HarmonyLib
         public void UnpatchSelf() { Patched.Clear(); Details.Clear(); }
     }
 }
+#endif
+
+// The real-Harmony probe uses the same world-free plugin and game fixtures.
 namespace BepInEx.Bootstrap
 {
     public static class Chainloader { public static readonly Dictionary<string, Plugin> PluginInfos = new(); }
@@ -573,6 +578,7 @@ namespace UpgradeWorld
         public static UnityEngine.Coroutine? Busy { get => executionCoroutine; set => executionCoroutine = value; }
         public static int StopCalls;
         public static List<ExecutedOperation> GetOperations() => Work;
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public static void AddOperation(ExecutedOperation operation, bool autoStart) { }
         public static void StopExecution() { StopCalls++; }
     }
@@ -584,13 +590,17 @@ namespace UpgradeWorld
 #if UW_BAD_CORE
         public bool Init(bool start) => true;
 #else
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public bool Init() => true;
 #endif
-        public IEnumerator Execute(Stopwatch sw) { yield return null; }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public IEnumerator Execute(Stopwatch sw) { yield return null; OnEnd(); }
         protected virtual void OnStart() { }
         protected virtual string OnInit() => "Ready";
         protected virtual IEnumerator OnExecute(Stopwatch sw) { yield return null; }
+        [MethodImpl(MethodImplOptions.NoInlining)]
         protected virtual void OnEnd() { }
+        protected void OnEnd(int unrelated) { }
     }
     public class ExecutedEntityOperation : ExecutedOperation { protected int TotalCount; public int Total { set => TotalCount = value; } }
     public sealed class ResetChests : ExecutedEntityOperation { }
@@ -608,7 +618,11 @@ namespace UpgradeWorld
     public sealed class WorldVersion : ExecutedOperation { }
     public sealed class Print : ExecutedOperation { }
     public sealed class QueuedOperation : ExecutedOperation { }
-    public sealed class Generate : ExecutedOperation { }
+    public sealed class Generate : ExecutedOperation
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        protected override void OnEnd() { base.OnEnd(); }
+    }
     public sealed class RestoreZones : ExecutedOperation { }
     public class RegenerateLocations : ExecutedOperation
     { protected bool ExecuteLocation(Vector2s zone, ZoneSystem.LocationInstance location) => true; }

@@ -63,6 +63,8 @@ internal static class LogoUrlSmoke
     private static async Task Run(string dataRoot)
     {
         ValidateUrls();
+        await ValidateLiveEdits().ConfigureAwait(false);
+        await ValidateTransientRetries().ConfigureAwait(false);
         await ValidateDownload().ConfigureAwait(false);
         await ValidateRedirects().ConfigureAwait(false);
         await ValidateBounds().ConfigureAwait(false);
@@ -115,11 +117,16 @@ internal static class LogoUrlSmoke
                 Exception error = await ClassifiedFailure(() => Download(Logo, CancellationToken.None, handler), "HttpStatus", (int)status).ConfigureAwait(false);
                 string message = Diagnostic(error);
                 Check(Contains(message, "HTTP") && Contains(message, ((int)status).ToString()), "HTTP diagnostics omitted the safe numeric status.");
+                Check(handler.Requests.Count == (status == HttpStatusCode.InternalServerError ? 3 : 1),
+                    "HTTP retries did not stop at the transient/permanent failure boundary.");
             }
         }
         using (var handler = new FakeHandler((_, __) => Task.FromResult(Response(new byte[] { 1, 2, 3, 4 }))))
+        {
             Check(Contains(Diagnostic(await ClassifiedFailure(() => Download(Logo, CancellationToken.None, handler), "InvalidPng").ConfigureAwait(false)), "PNG"),
                 "Invalid PNG diagnostics omitted the validation category.");
+            Check(handler.Requests.Count == 1, "An invalid PNG was downloaded again.");
+        }
         foreach (int dimensionOffset in new[] { 16, 20 })
         {
             byte[] hugeDimensions = (byte[])Png.Clone();
@@ -127,6 +134,80 @@ internal static class LogoUrlSmoke
             hugeDimensions[dimensionOffset + 3] = 0x01; // 4097: just beyond the 4096-pixel limit.
             using (var handler = new FakeHandler((_, __) => Task.FromResult(Response(hugeDimensions))))
                 await ClassifiedFailure(() => Download(Logo, CancellationToken.None, handler), "InvalidPng").ConfigureAwait(false);
+        }
+    }
+
+    private static async Task ValidateLiveEdits()
+    {
+        // Use the actual menu state machine, but never touch a Unity object or
+        // start a real request. Complete the cancelled worker late on purpose.
+        FieldInfo Field(string name) => _branding.GetField(name, BindingFlags.NonPublic | BindingFlags.Static)!;
+        bool Ready(string source) => (bool)Invoke("LogoChangeReady", new object?[] { source })!;
+        var remote = Field("_remoteLogoLoad");
+        var load = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(remote.FieldType);
+        var stop = new CancellationTokenSource();
+        var token = stop.Token;
+        var completion = new TaskCompletionSource<byte[]>();
+        const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+        remote.FieldType.GetField("Stop", instance)!.SetValue(load, stop);
+        remote.FieldType.GetField("Download", instance)!.SetValue(load, completion.Task);
+        remote.SetValue(null, load);
+        Field("_logoSource").SetValue(null, Logo.AbsoluteUri);
+        Field("_remoteLogoAttemptedSource").SetValue(null, Logo.AbsoluteUri);
+        Check(!Ready(Logo.AbsoluteUri) && !token.IsCancellationRequested, "Unchanged URL restarted.");
+        Check(!Ready("plugins/local.png") && token.IsCancellationRequested && remote.GetValue(null) == null,
+            "Editing the path did not revoke the old request immediately.");
+        completion.SetResult(Png);
+        Check(!Ready(Logo.AbsoluteUri) && Field("_remoteLogoAttemptedSource").GetValue(null) == null,
+            "A rapid A-B-A edit suppressed the final download.");
+        await Task.Delay(450).ConfigureAwait(false);
+        Check(Ready(Logo.AbsoluteUri), "A settled URL was not scheduled for application.");
+        Field("_pendingLogoSource").SetValue(null, null);
+        Check(!Ready(Logo.AbsoluteUri), "Unchanged URL reapplied every frame.");
+        Check(!Ready("plugins/local.png") && Ready(""), "Clearing the path did not immediately schedule vanilla restoration.");
+        Field("_pendingLogoSource").SetValue(null, null);
+        Field("_logoSource").SetValue(null, null);
+    }
+
+    private static async Task ValidateTransientRetries()
+    {
+        int attempt = 0;
+        var watch = Stopwatch.StartNew();
+        using (var handler = new FakeHandler((_, __) => ++attempt switch
+        {
+            1 => Task.FromResult(Response(Png, HttpStatusCode.ServiceUnavailable)),
+            2 => Task.FromException<HttpResponseMessage>(new IOException(Secret)),
+            _ => Task.FromResult(Response(OtherPng))
+        }))
+        {
+            byte[] received = await Download(Logo, CancellationToken.None, handler).ConfigureAwait(false);
+            Check(received.SequenceEqual(OtherPng) && handler.Requests.Count == 3 &&
+                handler.Requests.All(url => url == Logo) && watch.ElapsedMilliseconds >= 3800,
+                "Transient HTTP and transport failures did not back off and recover on the same URL.");
+        }
+        using (var handler = new FakeHandler((_, __) =>
+        {
+            var response = Response(Png, HttpStatusCode.ServiceUnavailable);
+            response.Headers.Add("Retry-After", "120");
+            return Task.FromResult(response);
+        }))
+        {
+            await ClassifiedFailure(() => Download(Logo, CancellationToken.None, handler), "HttpStatus", 503).ConfigureAwait(false);
+            Check(handler.Requests.Count == 1, "Retried before Retry-After elapsed.");
+        }
+        using (var stop = new CancellationTokenSource())
+        using (var handler = new FakeHandler((_, __) => Task.FromResult(Response(Png, HttpStatusCode.BadGateway))))
+        {
+            var pending = Download(Logo, stop.Token, handler);
+            stop.CancelAfter(50);
+            Check(await Failure(() => pending, "Cancellation during retry was ignored.").ConfigureAwait(false)
+                is OperationCanceledException && handler.Requests.Count == 1, "A retired logo retried after cancellation.");
+        }
+        using (var handler = new FakeHandler((_, __) => Task.FromException<HttpResponseMessage>(
+            new HttpRequestException(Secret, new AuthenticationException(OtherSecret)))))
+        {
+            await ClassifiedFailure(() => Download(Logo, CancellationToken.None, handler), "Network").ConfigureAwait(false);
+            Check(handler.Requests.Count == 1, "Certificate failure was retried.");
         }
     }
 

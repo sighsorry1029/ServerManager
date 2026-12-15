@@ -27,6 +27,7 @@ internal sealed class ServerSettings
     // Migration notice only. This never selects a policy mode.
     internal bool LegacyManualPolicyRequested { get; private set; }
     public int MaxCharactersPerAccount { get; }
+    public int InactiveCharacterDays { get; private set; }
     public int BackupsPerProfile { get; }
     public bool LoadServerCharacterOnJoin { get; }
     public string ForbiddenItemPrefabs { get; }
@@ -98,7 +99,7 @@ internal sealed class ServerSettings
         Dictionary<string, YamlNode> root = Map(stream.Documents[0].RootNode, "root",
             "serverSettings", "forbiddenItems", "cheatDetection", "statCaps", "startItems");
         Dictionary<string, YamlNode> server = Section(root, "serverSettings",
-            "maxPlayers", "autoRequireServerMods", "maxCharactersPerAccount", "backupsPerProfile", "loadServerCharacterOnJoin");
+            "maxPlayers", "autoRequireServerMods", "maxCharactersPerAccount", "inactiveCharacterDays", "backupsPerProfile", "loadServerCharacterOnJoin");
         Dictionary<string, YamlNode> cheat = Section(root, "cheatDetection", "action");
         Dictionary<string, YamlNode> caps = Section(root, "statCaps",
             "action", "health", "stamina", "eitr", "weight", "damage");
@@ -117,7 +118,8 @@ internal sealed class ServerSettings
             Limit(caps, "damage", Defaults.MaximumDamage, 1000000000f),
             ReadStartItems(root))
         {
-            LegacyManualPolicyRequested = !Boolean(server, "autoRequireServerMods", true)
+            LegacyManualPolicyRequested = !Boolean(server, "autoRequireServerMods", true),
+            InactiveCharacterDays = Integer(server, "inactiveCharacterDays", 0, 36500, 0)
         };
     }
 
@@ -301,7 +303,8 @@ internal sealed class ServerSettings
 # Anchors, aliases, explicit tags and multiple documents are not supported.
 serverSettings:
   maxPlayers: 10 # 10 disables this override; 11-250 sets the limit, including the listen host. Restart required.
-  maxCharactersPerAccount: 3 # 1-128; limits new registrations, not existing characters. Listen host and verified adminlist admins are exempt.
+  maxCharactersPerAccount: 3 # 1-128; limits new and returning archived characters. Host and verified admins are exempt.
+  inactiveCharacterDays: 0 # 0 = off. After 1-36500 days offline, free the slot without deleting saves. Server characters only.
   backupsPerProfile: 30 # 1-50; the new count is used for future backup rotation.
   # true applies the latest server profile on connection (or the normal new-profile rules).
   # false accepts the selected local character; existing profiles can be updated by local data.

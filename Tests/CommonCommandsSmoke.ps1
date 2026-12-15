@@ -79,6 +79,8 @@ $cases = [ordered]@{
     'characterinfo' = @('"Some Name"', 'character info "Some Name"')
     'characterbackups' = @('"Some Name" 2', 'character backups "Some Name" 2')
     'characterrestore' = @('"Some Name" 0123456789abcdef0123456789abcdef', 'character restore "Some Name" 0123456789abcdef0123456789abcdef')
+    'characterarchive' = @('"Some Name"', 'character archive "Some Name"')
+    'characterreactivate' = @('"Some Name"', 'character reactivate "Some Name"')
     'giveitem' = @('"Some Name" Wood 10 1 Mixed-Preset_01', 'item give "Some Name" Wood 10 1 Mixed-Preset_01')
     'graverecall' = @('NaMe "Some Name"', 'graverecall name "Some Name"')
     'teleport' = @('"Some Name" TO "Other Player"', 'teleport "Some Name" to "Other Player"')
@@ -97,8 +99,8 @@ $cases = [ordered]@{
 $flatNames = [string[]]$commands.GetProperty('FlatCommandNames', $flags).GetValue($null)
 $syntax = $commands.GetMethod('GetCommandSyntax', $flags)
 $playerFirst = $commands.GetMethod('HasPlayerFirstArgument', $flags)
-$playerNames = @('players', 'characterinfo', 'characterbackups', 'characterrestore', 'giveitem', 'teleport', 'skillget', 'skillset', 'heal', 'damage')
-Assert-True ($flatNames.Length -eq 34 -and ($flatNames -join ',') -ceq ($cases.Keys -join ',')) 'Shared registry must contain exactly the 34 feature leaves in stable order.'
+$playerNames = @('players', 'characterinfo', 'characterbackups', 'characterrestore', 'characterarchive', 'characterreactivate', 'giveitem', 'teleport', 'skillget', 'skillset', 'heal', 'damage')
+Assert-True ($flatNames.Length -eq 36 -and ($flatNames -join ',') -ceq ($cases.Keys -join ',')) 'Shared registry must contain exactly the 36 feature leaves in stable order.'
 Assert-True (@($flatNames | Where-Object { $_ -notmatch '^[a-z]+$' }).Count -eq 0) 'Every public feature name must be a single lowercase word without hyphens.'
 foreach ($line in @('cronack', 'cronack one two', 'cronack "two words"', 'cronack 한글', ('cronack ' + ('a' * 65)), 'cronstatus extra')) {
     Assert-Syntax $line $false

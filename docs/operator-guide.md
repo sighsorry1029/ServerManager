@@ -17,6 +17,7 @@ ServerManager/
 ├── required.yml            Automatic requirements and exclusions
 ├── required/               Required mod reference DLLs
 ├── optional/               Optional mod reference DLLs
+├── character_activity.yml  Server-managed activity and archive state, when enabled
 ├── characters/
 │   ├── <Steam64>/          Character files and backups
 │   └── HowToRestore.txt    Import and recovery instructions
@@ -35,6 +36,7 @@ Use spaces in YAML; spelling and case matter. Most settings reload after an edit
 serverSettings:
   maxPlayers: 10
   maxCharactersPerAccount: 3
+  inactiveCharacterDays: 0
   backupsPerProfile: 30
   loadServerCharacterOnJoin: true
 
@@ -131,6 +133,16 @@ Before switching from local capture back to server characters, have players log 
 
 **When is it safe to stop?** Wait for `WorldCharacterCheckpointCompleted ... pending=0` after your requested `save`. Character writes run in the background after the world disk save. One character's failure does not stop other writes. Check for failure messages; a world-save webhook alone is not proof that the character files are on disk. A checkpoint covers accepted updates up to its cutoff, not every action a client just took. Character-store reads and disk-based admin commands can briefly be busy; retry after the write finishes.
 
+### Free inactive character slots
+
+Set `serverSettings.inactiveCharacterDays` to the number of days offline (1–36500). The default is `0` (off). This requires `loadServerCharacterOnJoin: true`. No ZoneSavior installation or player logging is needed.
+
+- Each character has its own timer. Playing Warrior does not reset Archer's timer on the same Steam account. Existing characters get the full grace period when tracking starts. A successful join and logout update the last-seen time; a failed join does not.
+- Archiving only frees a slot. It never moves, deletes or compresses a save or its backups. The character keeps its name, Player ID and progress. The server checks elapsed time when slots or character status are queried; no scheduled scan is needed.
+- Rejoin with the same account and character name to reactivate automatically. If all slots are in use, ask an admin to archive another offline character. The local host and verified admins retain their join exemption.
+- Run `sm:characterlist` or `sm:characterinfo <target>` for status and last seen (UTC). To switch slots, run `sm:characterarchive Archer`, then `sm:characterreactivate Warrior`. For duplicate names use `Steam64/name`. Wait for logout and a completed checkpoint first. Manual reactivation requires a free slot and restarts the timer.
+- Keep `character_activity.yml` with your server backup. Do not edit it. If it cannot be read, all profiles count and the server logs a warning. Turning the feature off or switching to local characters counts all profiles again. Enabling it after a gap starts a new grace period and clears previous archive flags.
+
 ### Bring an existing character
 
 1. Stop the server completely and back up its files.
@@ -216,6 +228,7 @@ Discord uses its own user-ID list.
 | Help and status | `sm:help`, `sm:status`, `sm:players [target]` |
 | Announce or shout | `sm:announce <message>`, `sm:chat <message>` |
 | Character information | `sm:characterlist`, `sm:characterinfo <target>` |
+| Free or reclaim a slot | `sm:characterarchive <target>`, `sm:characterreactivate <target>` (Discord: `/characterarchive`, `/characterreactivate`) |
 | Backups | `sm:characterbackups <target> [page]`, `sm:characterrestore <target> <backupId>` |
 | Give items | `sm:giveitem <target> <prefab> <amount> [quality] [dataId] [notify=false]` |
 | Teleport | `sm:teleport <target> to <player>`, or `sm:teleport <target> <x> <y> <z>` |
@@ -459,7 +472,9 @@ Edit `BepInEx/config/sighsorry.ServerManager.cfg` on the **client**. The `[1 - C
 | Show Event Notifications | Show or hide top-center death, PvP and boss messages. Does not hide admin announcements or affect webhooks. |
 | Show Optional Broadcasts | Show or hide cron tips designated `allowClientHide: true`. Important unmarked broadcasts remain visible. |
 
-Restart after editing the CFG. Both notification toggles can also be changed live with Configuration Manager. Neither toggle hides personal admin command receipts.
+Restart after editing the CFG file directly. In Configuration Manager, both notification toggles and **Logo Path** apply without restarting. Neither toggle hides personal admin command receipts.
+
+In the main menu, finish typing the logo path to preview it. Clear it to restore the vanilla logo. Temporary connection or server errors get up to two retries within the same 30-second timeout. If the download fails, the menu keeps the cached logo for that URL or the vanilla logo. When CustomMainMenu is active, set the logo in that mod instead.
 
 The lobby preview lists optional mods from the configured server and hides already installed matching versions. Patchers are labeled. It refreshes about once a minute; admission still uses exact hashes. For dedicated servers, allow the Steam query port (usually UDP 2457 for game port 2456); DNS must resolve to IPv4. For a local host, use the **host account ID**, not a lobby ID; the host must be a Steam friend with visible Valheim lobby information. A missing preview does not block Start.
 

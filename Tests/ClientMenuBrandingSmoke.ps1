@@ -1624,6 +1624,11 @@ Assert-True ($null -ne (Get-MethodCall $remoteLogoConstructor 'System.Threading.
 $logoTick = $brandingType.Methods | Where-Object Name -eq 'TickRemoteLogo' | Select-Object -First 1
 $uiUpdate = $brandingType.Methods | Where-Object Name -eq 'OnUiUpdate' | Select-Object -First 1
 $tickCall = Get-MethodCall $uiUpdate $brandingType.FullName 'TickRemoteLogo'
+$changeCheck = Get-MethodCall $uiUpdate $brandingType.FullName 'LogoChangeReady'
+$changedLogo = Get-MethodCall $uiUpdate $brandingType.FullName 'ApplyLogo'
+Assert-True ($null -ne $changeCheck -and $null -ne $changedLogo -and
+    $changeCheck.Offset -lt $changedLogo.Offset -and $changedLogo.Offset -lt $tickCall.Offset) `
+    'Live changes must retire old menu work before polling its completion.'
 $firstUiReturn = $uiUpdate.Body.Instructions | Where-Object { $_.OpCode.Code -eq [Mono.Cecil.Cil.Code]::Ret } | Select-Object -First 1
 Assert-True ($null -ne $tickCall -and $tickCall.Offset -lt $firstUiReturn.Offset) `
     'Logo completion is skipped by the unrelated armed quick-connect early return.'

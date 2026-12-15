@@ -891,6 +891,7 @@ namespace ServerManager.Discord
                 case "status": case "players": case "adminlist": case "adminadd": case "adminremove":
                 case "accesslist": case "accessadd": case "accessremove": case "banlist": case "keylist": case "keyadd":
                 case "keyremove": case "eventstart": case "eventstop": case "characterlist": case "characterinfo":
+                case "characterarchive": case "characterreactivate":
                 case "characterbackups": case "characterrestore": case "giveitem": case "graverecall": case "teleport": case "skillget":
                 case "skillset": case "heal": case "damage": case "modsstatus":
                 case "modsreload": case "discordstatus": case "discordtest": case "help": case "rcon": case "save":

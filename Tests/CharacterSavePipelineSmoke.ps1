@@ -647,7 +647,7 @@ $finalizeBackupChecks = @(
 $finalizeQuotaCheck = Get-CecilCall `
     $finalizeInitialSnapshot `
     "ServerManager.CharacterRepository" `
-    "CountProfilesForAccount"
+    "CountOccupiedSlots"
 $finalizeInitialWrite = Get-CecilCall `
     $finalizeInitialSnapshot `
     "ServerManager.CharacterRepository" `
